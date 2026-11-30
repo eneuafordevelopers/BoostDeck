@@ -1,0 +1,1582 @@
+<#
+.SYNOPSIS
+  BoostDeck - Windows cleanup, memory and gaming-performance tool with a preview-first UI.
+
+.DESCRIPTION
+  Normally started by BoostDeck.exe. Nothing changes until you press a button and confirm.
+  Command line:
+    -Scan            print what would change, change nothing
+    -Maintenance     headless weekly cleanup (used by the scheduled task)
+    -NoElevate       open without asking for administrator rights (preview mode)
+    -Tray            start hidden in the notification area
+    -Lang <code>     tr, en, zh-CN, ru, es, pt-BR
+    -Theme <name>    system (default), dark, light
+    -Screenshot <png> -Page <name> [-Deep] [-Full]   render the window to an image and exit (docs / tests)
+#>
+[CmdletBinding()]
+param(
+    [switch]$Scan,
+    [switch]$Maintenance,
+    [switch]$NoElevate,
+    [switch]$Tray,
+    [string]$Lang,
+    [string]$Theme,
+    [string]$Screenshot,
+    [string]$Page = 'home',
+    [switch]$Deep,
+    [switch]$Full
+)
+
+$ErrorActionPreference = 'Stop'
+$Root = $PSScriptRoot
+$CoreModule = Join-Path $Root 'src\BoostDeck.Core.psm1'
+Import-Module $CoreModule -Force -DisableNameChecking
+
+# ------------------------------------------------------------ headless modes
+
+if ($Maintenance) {
+    Write-PBLog 'Weekly maintenance started'
+    foreach ($id in 'clean_junk', 'clean_dumps', 'clean_update', 'clean_logs') { [void](Invoke-PBApply $id) }
+    Write-PBLog 'Weekly maintenance finished'
+    return
+}
+
+if ($Scan) {
+    foreach ($t in Get-PBTaskList) {
+        $d = Invoke-PBDetect $t.Id
+        '{0,-20} {1,-10} {2,-6} {3}' -f $t.Id, $t.Group, $d.State, $d.Info
+    }
+    return
+}
+
+# ------------------------------------------------------------ elevation (only when run directly, BoostDeck.exe elevates itself)
+
+$Hosted = [Diagnostics.Process]::GetCurrentProcess().ProcessName -eq 'BoostDeck'
+if (-not $Hosted -and -not (Test-PBAdmin) -and -not $NoElevate -and -not $Screenshot -and -not $Tray) {
+    $argList = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', "`"$PSCommandPath`"")
+    if ($Lang) { $argList += @('-Lang', $Lang) }
+    try { Start-Process powershell.exe -Verb RunAs -ArgumentList $argList | Out-Null; return } catch { }   # UAC cancelled: preview mode
+}
+$IsAdmin = Test-PBAdmin
+
+# ------------------------------------------------------------ settings and language
+
+$SettingsDir = Join-Path $env:APPDATA 'BoostDeck'
+$SettingsFile = Join-Path $SettingsDir 'settings.json'
+$LegacySettings = Join-Path $env:APPDATA 'PCBakim\settings.json'   # the app was called "PC Bakim" before 1.0
+if (-not (Test-Path $SettingsFile) -and (Test-Path $LegacySettings)) {
+    try { New-Item -ItemType Directory -Force $SettingsDir | Out-Null; Copy-Item $LegacySettings $SettingsFile -ErrorAction Stop } catch { }
+}
+$Settings = @{ lang = $null; themeMode = 'system'; autoBoost = $false; gameBoost = $false; trayHintShown = $false; weeklyDay = 0; weeklyTime = '13:00' }
+try { $j = Get-Content $SettingsFile -Raw -Encoding UTF8 | ConvertFrom-Json; foreach ($p in $j.PSObject.Properties) { $Settings[$p.Name] = $p.Value } } catch { }
+function Save-Settings {
+    try {
+        if (-not (Test-Path $SettingsDir)) { New-Item -ItemType Directory -Force $SettingsDir | Out-Null }
+        $Settings | ConvertTo-Json | Set-Content $SettingsFile -Encoding UTF8
+    } catch { }
+}
+
+$Languages = [ordered]@{}
+foreach ($f in Get-ChildItem (Join-Path $Root 'lang') -Filter *.json | Sort-Object Name) {
+    $Languages[$f.BaseName] = Get-Content $f.FullName -Raw -Encoding UTF8 | ConvertFrom-Json
+}
+# The language is asked once, on the first start (English is preselected), and remembered after that.
+$AskLanguage = -not $Lang -and -not ($Settings.lang -and $Languages.Contains([string]$Settings.lang)) -and -not $Screenshot -and -not $Tray
+if (-not $Lang) { $Lang = $Settings.lang }
+if (-not $Lang -or -not $Languages.Contains($Lang)) { $Lang = 'en' }
+$ThemeModes = 'system', 'dark', 'light'
+$ThemeMode = if ($Theme) { $Theme } else { [string]$Settings.themeMode }
+if ($ThemeModes -notcontains $ThemeMode) { $ThemeMode = 'system' }
+if ([string]$Settings.weeklyTime -notmatch '^([01]\d|2[0-3]):[0-5]\d$') { $Settings.weeklyTime = '13:00' }
+$Settings.Remove('theme')   # older setting, replaced by themeMode
+
+# ------------------------------------------------------------ app info (version and repository live in src\app.json)
+
+$AppInfo = Get-Content (Join-Path $Root 'src\app.json') -Raw -Encoding UTF8 | ConvertFrom-Json
+$AppVersion = [string]$AppInfo.version
+$RepoUrl = ([string]$AppInfo.repo).TrimEnd('/')
+if ($RepoUrl -notmatch '^https://github\.com/[\w.-]+/[\w.-]+$') { $RepoUrl = '' }
+$Credits = @(
+    @('Mem Reduct', 'https://github.com/henrypp/memreduct'),
+    @('BleachBit', 'https://github.com/bleachbit/bleachbit'),
+    @('Win11Debloat', 'https://github.com/Raphire/Win11Debloat'),
+    @('WinUtil', 'https://github.com/ChrisTitusTech/winutil'),
+    @('Czkawka', 'https://github.com/qarmin/czkawka'),
+    @('CompactGUI', 'https://github.com/IridiumIO/CompactGUI')
+)
+# explorer.exe opens the browser without administrator rights even though this app is elevated
+function Open-Link([string]$Url) { if ($Url -like 'https://*') { Start-Process explorer.exe $Url } }
+
+function T([string]$Key) {
+    $v = $Languages[$script:Lang].$Key
+    if ($null -eq $v) { $v = $Languages['en'].$Key }
+    if ($null -eq $v) { $v = $Key }
+    return $v
+}
+function TF([string]$Key, [object[]]$ArgList) { return [string]::Format((T $Key), $ArgList) }
+function G([int]$Code) { return [string][char]$Code }   # icon glyph
+
+# ------------------------------------------------------------ WPF
+
+Add-Type -AssemblyName PresentationFramework, PresentationCore, WindowsBase, System.Xaml, System.Windows.Forms, System.Drawing
+[xml]$xaml = Get-Content (Join-Path $Root 'src\MainWindow.xaml') -Raw
+$Window = [Windows.Markup.XamlReader]::Load((New-Object System.Xml.XmlNodeReader $xaml))
+function Get-El([string]$Name) { $Window.FindName($Name) }
+
+$IconFile = Join-Path $Root 'src\app.ico'
+$IconPng = Join-Path $Root 'src\app.png'
+if (Test-Path $IconFile) { try { $Window.Icon = [Windows.Media.Imaging.BitmapFrame]::Create([Uri]$IconFile) } catch { } }
+if (Test-Path $IconPng) { try { (Get-El 'AppIcon').Source = New-Object Windows.Media.Imaging.BitmapImage ([Uri]$IconPng) } catch { } }
+
+# ------------------------------------------------------------ theme (follows Windows by default; dark or light can be forced)
+
+$Palettes = @{
+    dark = @{
+        Bg = '#141518'; Sidebar = '#1A1B1F'; Card = '#202126'; CardBorder = '#2C2D33'; ButtonBg = '#2A2B31'; Text = '#F2F2F5'; Text2 = '#A3A4AD'
+        Separator = '#2C2D33'; Accent = '#4DA3FF'; AccentFill = '#0A6CDB'; SwitchOff = '#4A4B52'; CheckBorder = '#6E6F78'; NavHover = '#25262B'
+        NavSelected = '#2E3036'; PillBg = '#2C2D33'; Track = '#2E3036'; Todo = '#4DA3FF'; Done = '#4CD97B'; Warn = '#FFB340'; Crit = '#FF6B61'; Na = '#A3A4AD'
+        Tint_home = '#4DA3FF'; Tint_memory = '#8E8CFF'; Tint_clean = '#3FD1BE'; Tint_performance = '#FFAD33'; Tint_gaming = '#C987F5'
+        Tint_gpu = '#5AC8FA'; Tint_debloat = '#FF7A93'; Tint_report = '#B4B5BD'; Tint_settings = '#B4B5BD'
+    }
+    light = @{
+        Bg = '#F3F4F6'; Sidebar = '#EAEBEE'; Card = '#FFFFFF'; CardBorder = '#E2E3E8'; ButtonBg = '#FFFFFF'; Text = '#1B1C1F'; Text2 = '#5F6068'
+        Separator = '#E6E7EB'; Accent = '#0A6CDB'; AccentFill = '#0A6CDB'; SwitchOff = '#D4D5DA'; CheckBorder = '#9A9BA3'; NavHover = '#E1E2E6'
+        NavSelected = '#D9DAE0'; PillBg = '#EFF0F3'; Track = '#E6E7EB'; Todo = '#0A6CDB'; Done = '#1E7B34'; Warn = '#A85200'; Crit = '#C4281C'; Na = '#5F6068'
+        Tint_home = '#0A6CDB'; Tint_memory = '#5856D6'; Tint_clean = '#0F8A7E'; Tint_performance = '#C45E00'; Tint_gaming = '#9F3FD0'
+        Tint_gpu = '#0A7FBF'; Tint_debloat = '#D6264B'; Tint_report = '#5F6068'; Tint_settings = '#5F6068'
+    }
+}
+function New-Brush([string]$Hex, [byte]$Alpha = 255) {
+    $c = [Windows.Media.ColorConverter]::ConvertFromString($Hex)
+    $c.A = $Alpha
+    $b = New-Object Windows.Media.SolidColorBrush $c
+    $b.Freeze()
+    return $b.psobject.BaseObject     # unwrap: WPF rejects PSObject-wrapped values
+}
+function Set-TitleBar {
+    try {
+        $h = (New-Object Windows.Interop.WindowInteropHelper $Window).Handle
+        if ($h -eq [IntPtr]::Zero) { return }
+        $rgb = [Convert]::ToInt32($Palettes[$script:Theme].Bg.Substring(1), 16)
+        [BoostDeck.Native]::SetTitleBar($h, ($script:Theme -eq 'dark'), $rgb)
+    } catch { }
+}
+function Set-Theme([string]$Name) {
+    $script:Theme = $Name
+    $pal = $Palettes[$Name]
+    foreach ($k in $pal.Keys) {
+        $Window.Resources[$k] = New-Brush $pal[$k]
+        if ($k -like 'Tint_*') { $Window.Resources['TB_' + $k.Substring(5)] = New-Brush $pal[$k] $(if ($Name -eq 'dark') { 46 } else { 30 }) }
+    }
+    Set-TitleBar
+}
+function Get-SystemTheme {
+    try {
+        $v = (Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize' -Name AppsUseLightTheme -ErrorAction Stop).AppsUseLightTheme
+        if ($v -eq 0) { return 'dark' }
+    } catch { }
+    return 'light'
+}
+function Resolve-Theme { if ($script:ThemeMode -eq 'system') { Get-SystemTheme } else { $script:ThemeMode } }
+Set-Theme (Resolve-Theme)
+$Window.Add_SourceInitialized({ Set-TitleBar })
+
+# ------------------------------------------------------------ element builders (colours are resource references, so a theme switch repaints them)
+
+function Set-Res($El, $Prop, [string]$Key) { $El.SetResourceReference($Prop, $Key) }
+$FgProp = [Windows.Controls.TextBlock]::ForegroundProperty
+$BgProp = [Windows.Controls.Border]::BackgroundProperty
+
+function New-Text([string]$Text, [double]$Size = 14, [string]$Brush = 'Text', [string]$Weight = 'Normal') {
+    $tb = New-Object Windows.Controls.TextBlock
+    $tb.Text = $Text; $tb.FontSize = $Size; $tb.TextWrapping = 'Wrap'
+    $tb.FontWeight = [Windows.FontWeights]::$Weight
+    Set-Res $tb $FgProp $Brush
+    return $tb
+}
+function New-Glyph([string]$Glyph, [double]$Size, [string]$Brush) {
+    $g = New-Text $Glyph $Size $Brush
+    $g.FontFamily = $Window.Resources['Icons']; $g.TextWrapping = 'NoWrap'
+    $g.VerticalAlignment = 'Center'; $g.HorizontalAlignment = 'Center'
+    return $g
+}
+function New-Tile([string]$Hex, [string]$Tint, [double]$Size = 36) {
+    $bd = New-Object Windows.Controls.Border
+    $bd.Width = $Size; $bd.Height = $Size; $bd.CornerRadius = [Math]::Round($Size / 4)
+    $bd.VerticalAlignment = 'Center'
+    Set-Res $bd $BgProp "TB_$Tint"
+    $bd.Child = New-Glyph (G ([Convert]::ToInt32($Hex, 16))) ([Math]::Round($Size * 0.48)) "Tint_$Tint"
+    return $bd
+}
+function New-Pill([string]$Glyph, [string]$Text, [string]$Brush) {
+    $bd = New-Object Windows.Controls.Border
+    $bd.CornerRadius = 10; $bd.Padding = '8,3,10,3'; $bd.Margin = '0,0,8,0'; $bd.VerticalAlignment = 'Center'
+    Set-Res $bd $BgProp 'PillBg'
+    $sp = New-Object Windows.Controls.StackPanel; $sp.Orientation = 'Horizontal'
+    if ($Glyph) { $g = New-Glyph $Glyph 11 $Brush; $g.Margin = '0,1,6,0'; [void]$sp.Children.Add($g) }
+    $t = New-Text $Text 12 $Brush 'SemiBold'; $t.VerticalAlignment = 'Center'; $t.TextWrapping = 'NoWrap'
+    [void]$sp.Children.Add($t)
+    $bd.Child = $sp
+    return $bd
+}
+function New-Separator([double]$Indent = 68) {
+    $s = New-Object Windows.Controls.Border
+    $s.Height = 1; $s.Margin = "$Indent,0,0,0"
+    Set-Res $s $BgProp 'Separator'
+    return $s
+}
+function New-Button([string]$Text, [string]$Glyph, [string]$Style = 'SmallButton') {
+    $b = New-Object Windows.Controls.Button
+    $b.Style = $Window.Resources[$Style]
+    $sp = New-Object Windows.Controls.StackPanel; $sp.Orientation = 'Horizontal'
+    if ($Glyph) { $g = New-Glyph $Glyph 12 'Text'; $g.Margin = '0,0,7,0'; if ($Style -eq 'AccentButton') { $g.Foreground = [Windows.Media.Brushes]::White }; [void]$sp.Children.Add($g) }
+    $t = New-Object Windows.Controls.TextBlock; $t.Text = $Text; $t.VerticalAlignment = 'Center'
+    [void]$sp.Children.Add($t)
+    $b.Content = $sp
+    [Windows.Automation.AutomationProperties]::SetName($b, $Text)
+    return $b
+}
+function New-Grid([string[]]$Cols) {
+    $g = New-Object Windows.Controls.Grid
+    foreach ($w in $Cols) {
+        $cd = New-Object Windows.Controls.ColumnDefinition
+        $cd.Width = if ($w -eq '*') { New-Object Windows.GridLength 1, 'Star' } else { [Windows.GridLength]::Auto }
+        [void]$g.ColumnDefinitions.Add($cd)
+    }
+    return $g
+}
+function Add-Cell($Grid, $El, [int]$Col) { [Windows.Controls.Grid]::SetColumn($El, $Col); [void]$Grid.Children.Add($El) }
+function Get-FileIcon([string]$Path) {
+    try {
+        if (-not $Path -or -not (Test-Path -LiteralPath $Path)) { return $null }
+        $ico = [System.Drawing.Icon]::ExtractAssociatedIcon($Path)
+        $src = [Windows.Interop.Imaging]::CreateBitmapSourceFromHIcon($ico.Handle, [Windows.Int32Rect]::Empty, [Windows.Media.Imaging.BitmapSizeOptions]::FromEmptyOptions())
+        $ico.Dispose()
+        $img = New-Object Windows.Controls.Image
+        $img.Source = $src; $img.Width = 24; $img.Height = 24
+        return $img
+    } catch { return $null }
+}
+
+# ------------------------------------------------------------ navigation
+
+$NavDef = [ordered]@{ home = 'E80F'; performance = 'EC4A'; gaming = 'E7FC'; gpu = 'E7F4'; debloat = 'F133'; report = 'E9D9'; settings = 'E713' }
+$TaskPages = 'performance', 'gaming', 'gpu', 'debloat'
+$Badges = @{}
+$nav = Get-El 'Nav'
+foreach ($k in $NavDef.Keys) {
+    $item = New-Object Windows.Controls.ListBoxItem
+    $item.Tag = $k
+    $sp = New-Object Windows.Controls.StackPanel; $sp.Orientation = 'Horizontal'
+    [void]$sp.Children.Add((New-Tile $NavDef[$k] $k 28))
+    $t = New-Text '' 14 'Text'; $t.Tag = "t:nav.$k"; $t.Margin = '11,0,0,0'; $t.VerticalAlignment = 'Center'; $t.TextWrapping = 'NoWrap'
+    [void]$sp.Children.Add($t)
+    $b = New-Text '' 12 'Text2' 'SemiBold'; $b.Margin = '8,0,0,0'; $b.VerticalAlignment = 'Center'
+    [void]$sp.Children.Add($b)
+    $Badges[$k] = $b
+    $item.Content = $sp
+    [void]$nav.Items.Add($item)
+}
+
+# ------------------------------------------------------------ state
+
+$Tasks = @{}
+$Order = @((Get-PBTaskList).Id)
+foreach ($t in Get-PBTaskList) {
+    $Tasks[$t.Id] = [pscustomobject]@{ Def = $t; State = 'unknown'; Info = ''; Bytes = 0; Count = 0; Selected = [bool]$t.Default }
+}
+$Script:CurrentPage = 'home'
+$Script:Busy = @{ tasks = $false; boost = $false; deep = $false; bg = $false; report = $false; games = $false }
+$Script:GameProcs = @()
+$Script:BgApps = @()
+$Script:BgChecked = @{}
+$Script:ReportData = @()
+$Script:ReportLoaded = $false
+$Script:DeepData = $null
+$Script:Gpus = @(Get-PBGpus)
+
+$StateStyle = @{
+    todo       = @{ Glyph = (G 0xE915); Brush = 'Todo' }
+    done       = @{ Glyph = (G 0xE73E); Brush = 'Done' }
+    applied    = @{ Glyph = (G 0xE73E); Brush = 'Done' }
+    na         = @{ Glyph = (G 0xE738); Brush = 'Na' }
+    unknown    = @{ Glyph = '';         Brush = 'Na' }
+    error      = @{ Glyph = (G 0xE783); Brush = 'Warn' }
+    failed     = @{ Glyph = (G 0xE783); Brush = 'Crit' }
+    needsAdmin = @{ Glyph = (G 0xE72E); Brush = 'Warn' }
+}
+
+# ------------------------------------------------------------ texts
+
+function Update-Texts {
+    $stack = New-Object System.Collections.Stack
+    $stack.Push($Window)
+    while ($stack.Count) {
+        $el = $stack.Pop()
+        if ($el -is [Windows.FrameworkElement] -and $el.Tag -is [string] -and $el.Tag.StartsWith('t:')) {
+            $v = T $el.Tag.Substring(2)
+            if ($el -is [Windows.Controls.TextBlock]) { $el.Text = $v }
+            elseif ($el -is [Windows.Controls.ContentControl]) { $el.Content = $v }
+        }
+        if ($el -is [Windows.DependencyObject]) {
+            foreach ($c in [Windows.LogicalTreeHelper]::GetChildren($el)) { if ($c -is [Windows.DependencyObject]) { $stack.Push($c) } }
+        }
+    }
+    $Window.Title = T 'app.title'
+    (Get-El 'AdminBadge').Text = if ($IsAdmin) { T 'admin.yes' } else { T 'admin.no' }
+    (Get-El 'BtnStar').ToolTip = if ($RepoUrl) { $RepoUrl } else { T 'about.noRepo' }
+    [Windows.Automation.AutomationProperties]::SetName((Get-El 'BtnStar'), (T 'about.star'))
+}
+
+# ------------------------------------------------------------ task rows (switch) for the settings pages
+
+function New-TaskRow($task) {
+    $id = $task.Def.Id
+    $g = New-Grid @('Auto', '*', 'Auto')
+    $g.Margin = '18,14,18,14'
+    $tile = New-Tile $task.Def.Icon $task.Def.Group 36
+    $tile.VerticalAlignment = 'Top'; $tile.Margin = '0,1,14,0'
+    Add-Cell $g $tile 0
+
+    $mid = New-Object Windows.Controls.StackPanel
+    $mid.Margin = '0,0,16,0'
+    [void]$mid.Children.Add((New-Text (T "task.$id.title") 15 'Text' 'SemiBold'))
+    $d = New-Text (T "task.$id.desc") 13 'Text2'; $d.Margin = '0,2,0,0'
+    [void]$mid.Children.Add($d)
+    $meta = New-Object Windows.Controls.WrapPanel
+    $meta.Margin = '0,8,0,0'
+    $st = $StateStyle[$task.State]
+    [void]$meta.Children.Add((New-Pill $st.Glyph (T "state.$($task.State)") $st.Brush))
+    if ($task.Def.Restart) { [void]$meta.Children.Add((New-Pill (G 0xE777) (T 'tag.restart') 'Text2')) }
+    if ($task.Def.Risk -eq 'high') { [void]$meta.Children.Add((New-Pill (G 0xE7BA) (T 'tag.caution') 'Warn')) }
+    if ($task.Info -and $task.State -ne 'unknown') {
+        $info = New-Text $task.Info 12.5 'Text2'; $info.VerticalAlignment = 'Center'; $info.Margin = '2,2,0,0'
+        $info.TextTrimming = 'CharacterEllipsis'; $info.MaxWidth = 420; $info.TextWrapping = 'NoWrap'; $info.ToolTip = $task.Info
+        [void]$meta.Children.Add($info)
+    }
+    [void]$mid.Children.Add($meta)
+    Add-Cell $g $mid 1
+
+    $sw = New-Object Windows.Controls.CheckBox
+    $sw.Style = $Window.Resources['Switch']
+    $sw.IsChecked = $task.Selected -and $task.State -eq 'todo'
+    $sw.Tag = $id
+    [Windows.Automation.AutomationProperties]::SetName($sw, (T "task.$id.title"))
+    $sw.IsEnabled = -not $Script:Busy.tasks -and ($task.State -eq 'todo')
+    if ($task.State -in 'na', 'done', 'applied', 'unknown') { $sw.Visibility = 'Hidden' }
+    $sw.Add_Click({ param($s, $e) $Tasks[$s.Tag].Selected = [bool]$s.IsChecked; Update-Summary })
+    Add-Cell $g $sw 2
+    return $g
+}
+
+# ------------------------------------------------------------ cleanup rows (checkbox) for the home page
+
+function New-CleanRow($task) {
+    $id = $task.Def.Id
+    $row = New-Object Windows.Controls.Border
+    $row.Background = [Windows.Media.Brushes]::Transparent
+    $row.Padding = '22,10,22,10'
+    $g = New-Grid @('Auto', 'Auto', '*', 'Auto')
+    $cb = New-Object Windows.Controls.CheckBox
+    $cb.Style = $Window.Resources['Check']; $cb.Margin = '0,0,16,0'; $cb.Tag = $id
+    $cb.IsChecked = $task.Selected -and $task.State -eq 'todo'
+    $cb.IsEnabled = -not $Script:Busy.tasks -and $task.State -eq 'todo'
+    [Windows.Automation.AutomationProperties]::SetName($cb, (T "task.$id.title"))
+    $cb.Add_Click({ param($s, $e) $Tasks[$s.Tag].Selected = [bool]$s.IsChecked; Update-Summary })
+    Add-Cell $g $cb 0
+    $tile = New-Tile $task.Def.Icon 'clean' 32; $tile.Margin = '0,0,14,0'
+    Add-Cell $g $tile 1
+    $mid = New-Object Windows.Controls.StackPanel; $mid.VerticalAlignment = 'Center'
+    [void]$mid.Children.Add((New-Text (T "task.$id.title") 14.5 'Text' 'SemiBold'))
+    [void]$mid.Children.Add((New-Text (T "task.$id.desc") 12.5 'Text2'))
+    Add-Cell $g $mid 2
+
+    $right = switch ($task.State) {
+        'todo' {
+            $txt = if ($task.Bytes -gt 0) { Format-PBSize $task.Bytes } elseif ($task.Count) { TF 'clean.items' @($task.Count) } else { '' }
+            $r = New-Text $txt 14 'Text' 'SemiBold'; $r.VerticalAlignment = 'Center'; $r.TextWrapping = 'NoWrap'
+            if ($task.Info) { $r.ToolTip = $task.Info }
+            $r
+        }
+        'done'    { New-Pill (G 0xE73E) (T 'clean.clean') 'Done' }
+        'applied' { New-Pill (G 0xE73E) (T 'state.applied') 'Done' }
+        'unknown' { New-Text '' 13 'Text2' }
+        default   { $st = $StateStyle[$task.State]; New-Pill $st.Glyph (T "state.$($task.State)") $st.Brush }
+    }
+    $right.Margin = '12,0,0,0'
+    if ($task.Def.Risk -eq 'high' -and $task.State -eq 'todo') {
+        $wrap = New-Object Windows.Controls.StackPanel; $wrap.Orientation = 'Horizontal'; $wrap.VerticalAlignment = 'Center'
+        $wg = New-Glyph (G 0xE7BA) 13 'Warn'; $wg.Margin = '0,0,8,0'; $wg.ToolTip = T 'tag.permanent'
+        [Windows.Automation.AutomationProperties]::SetName($wg, (T 'tag.permanent'))
+        [void]$wrap.Children.Add($wg); [void]$wrap.Children.Add($right); $right = $wrap
+    }
+    Add-Cell $g $right 3
+    $row.Child = $g
+    $row.Tag = $cb
+    # the whole row toggles the checkbox (bigger target)
+    $row.Add_MouseLeftButtonUp({ param($s, $e)
+        $c = $s.Tag
+        if ($c.IsEnabled -and -not $c.IsMouseOver) { $c.IsChecked = -not $c.IsChecked; $Tasks[$c.Tag].Selected = [bool]$c.IsChecked; Update-Summary }
+    })
+    $row.Cursor = if ($cb.IsEnabled) { [Windows.Input.Cursors]::Hand } else { [Windows.Input.Cursors]::Arrow }
+    return $row
+}
+
+function Get-GroupTasks([string]$Group) {
+    @($Tasks.Values | Where-Object { $_.Def.Group -eq $Group } | Sort-Object { [array]::IndexOf($Order, $_.Def.Id) })
+}
+
+function Update-Lists {
+    $list = Get-El 'List_clean'; $list.Children.Clear()
+    $first = $true
+    foreach ($task in Get-GroupTasks 'clean') {
+        if ($task.Def.Id -eq 'schedule_weekly' -or $task.State -eq 'na') { continue }
+        if (-not $first) { [void]$list.Children.Add((New-Separator 70)) }; $first = $false
+        [void]$list.Children.Add((New-CleanRow $task))
+    }
+    foreach ($grp in $TaskPages) {
+        $list = Get-El "List_$grp"; $list.Children.Clear()
+        $first = $true
+        foreach ($task in Get-GroupTasks $grp) {
+            if (-not $first) { [void]$list.Children.Add((New-Separator 68)) }; $first = $false
+            [void]$list.Children.Add((New-TaskRow $task))
+        }
+    }
+    Update-Summary
+}
+
+function Get-SelectedTodo([string]$Group) {
+    @($Tasks.Values | Where-Object { $_.Def.Group -eq $Group -and $_.Selected -and $_.State -eq 'todo' -and $_.Def.Id -ne 'schedule_weekly' })
+}
+
+function Update-Summary {
+    # clean card
+    $sel = Get-SelectedTodo 'clean'
+    $bytes = 0; foreach ($s in $sel) { $bytes += [double]$s.Bytes }
+    $scanned = @($Tasks.Values | Where-Object { $_.Def.Group -eq 'clean' -and $_.State -ne 'unknown' }).Count
+    $cs = Get-El 'CleanSummary'
+    if (-not $scanned) { $cs.Text = T 'home.cleanScanning' }
+    elseif ($sel.Count) { $cs.Text = TF 'home.cleanSummary' @((Format-PBSize $bytes), $sel.Count) }
+    else { $cs.Text = T 'home.cleanAllGood' }
+    (Get-El 'BtnCleanText').Text = if ($bytes -gt 0) { TF 'btn.cleanFmt' @((Format-PBSize $bytes)) } else { T 'btn.clean' }
+    (Get-El 'BtnClean').IsEnabled = ($sel.Count -gt 0) -and -not $Script:Busy.tasks
+
+    # header buttons on task pages
+    $onTasks = $Script:CurrentPage -in $TaskPages
+    $n = if ($onTasks) { (Get-SelectedTodo $Script:CurrentPage).Count } else { 0 }
+    (Get-El 'BtnApplyText').Text = if ($n) { TF 'btn.applyN' @($n) } else { T 'btn.apply' }
+    (Get-El 'BtnApply').IsEnabled = ($n -gt 0) -and -not $Script:Busy.tasks
+    (Get-El 'BtnScan').IsEnabled = -not $Script:Busy.tasks
+
+    foreach ($grp in $TaskPages) {
+        $c = (Get-SelectedTodo $grp).Count
+        $Badges[$grp].Text = if ($c) { "$c" } else { '' }
+    }
+}
+
+function Set-Status([string]$Text, [string]$Glyph = (G 0xE946), [bool]$Progress = $false, [string]$Brush = 'Accent') {
+    $bar = Get-El 'StatusBar'
+    if (-not $Text) { $bar.Visibility = 'Collapsed'; return }
+    $bar.Visibility = 'Visible'
+    (Get-El 'StatusText').Text = $Text
+    $icon = Get-El 'StatusIcon'; $icon.Text = $Glyph; Set-Res $icon $FgProp $Brush
+    (Get-El 'StatusProgress').Visibility = if ($Progress) { 'Visible' } else { 'Collapsed' }
+}
+
+function Show-Page([string]$Name) {
+    $Script:CurrentPage = $Name
+    foreach ($p in $NavDef.Keys) { (Get-El "Page_$p").Visibility = if ($p -eq $Name) { 'Visible' } else { 'Collapsed' } }
+    (Get-El 'PageTitle').Text = T "nav.$Name"
+    $sub = Get-El 'PageSubtitle'
+    $sub.Text = T "sub.$Name"
+    $sub.Visibility = if ($sub.Text) { 'Visible' } else { 'Collapsed' }
+    $show = if ($Name -in $TaskPages) { 'Visible' } else { 'Collapsed' }
+    (Get-El 'BtnScan').Visibility = $show
+    (Get-El 'BtnApply').Visibility = $show
+    if ($Name -eq 'report' -and -not $Script:ReportLoaded) { Start-Report }
+    if ($Name -eq 'settings') { Update-SettingsPage }
+    if ($Name -eq 'gpu') { Update-GpuCards }
+    Update-Summary
+    (Get-El 'Scroller').ScrollToTop()
+}
+
+# ------------------------------------------------------------ background work (keeps the window responsive)
+
+$Script:Jobs = New-Object System.Collections.ArrayList
+function Start-Background([scriptblock]$Work, [object[]]$ArgList, [scriptblock]$OnDone, [scriptblock]$OnTick, $State) {
+    $sync = [hashtable]::Synchronized(@{})
+    $ps = [powershell]::Create()
+    [void]$ps.AddScript($Work).AddArgument($CoreModule).AddArgument($sync)
+    foreach ($a in $ArgList) { [void]$ps.AddArgument($a) }
+    [void]$Script:Jobs.Add(@{ PS = $ps; Handle = $ps.BeginInvoke(); Sync = $sync; OnDone = $OnDone; OnTick = $OnTick; State = $State })
+    $Script:JobTimer.Start()
+}
+$Script:JobTimer = New-Object Windows.Threading.DispatcherTimer
+$Script:JobTimer.Interval = [TimeSpan]::FromMilliseconds(200)
+$Script:JobTimer.Add_Tick({
+    if (-not $Script:Jobs.Count) { $Script:JobTimer.Stop(); return }
+    foreach ($j in @($Script:Jobs)) {
+        if ($j.OnTick) { try { & $j.OnTick $j.Sync } catch { } }
+        if ($j.Handle.IsCompleted) {
+            $Script:Jobs.Remove($j)
+            $out = $null
+            try { $out = $j.PS.EndInvoke($j.Handle) } catch { Write-PBLog "Background error: $($_.Exception.Message)" }
+            foreach ($er in $j.PS.Streams.Error) { Write-PBLog "Background: $er" }
+            $j.PS.Dispose()
+            try { & $j.OnDone $out $j.Sync $j.State } catch { Write-PBLog "UI error: $($_.Exception.Message)"; Set-Status $_.Exception.Message (G 0xE783) $false 'Crit' }
+        }
+    }
+})
+
+function Get-First($out) { if ($out) { foreach ($o in $out) { return $o } }; return $null }
+
+# ------------------------------------------------------------ scan / apply
+
+function Set-ScanResult([string]$Id, $d) {
+    $t = $Tasks[$Id]
+    $t.State = $d.State; $t.Info = [string]$d.Info
+    $t.Bytes = if ($d.ContainsKey('Bytes')) { [double]$d.Bytes } else { 0 }
+    $t.Count = if ($d.ContainsKey('Count')) { [int]$d.Count } else { 0 }
+    if (-not $IsAdmin -and $t.Def.Admin -and $t.State -eq 'todo') { $t.State = 'needsAdmin'; $t.Selected = $false }
+}
+
+$DetectWork = {
+    param($mod, $sync)
+    Import-Module $mod -DisableNameChecking
+    $r = @{}
+    foreach ($t in Get-PBTaskList) { $sync.Current = $t.Id; $r[$t.Id] = Invoke-PBDetect $t.Id }
+    $r
+}
+function Start-Scan {
+    if ($Script:Busy.tasks) { return }
+    $Script:Busy.tasks = $true
+    foreach ($t in $Tasks.Values) { if ($t.State -notin 'applied') { $t.State = 'unknown' } }
+    Update-Lists
+    Start-Background $DetectWork @() {
+        param($out, $sync)
+        $res = Get-First $out
+        if ($res) { foreach ($k in $res.Keys) { Set-ScanResult $k $res[$k] } }
+        $Script:Busy.tasks = $false
+        Update-Lists
+        Update-SettingsPage
+    }
+}
+
+$ApplyWork = {
+    param($mod, $sync, $ids, $restore)
+    Import-Module $mod -DisableNameChecking
+    $sync.RestorePoint = if ($restore -and (Test-PBAdmin)) { New-PBRestorePoint } else { $null }
+    $res = @{}
+    foreach ($id in $ids) { $sync.Current = $id; $res[$id] = Invoke-PBApply $id }
+    $sync.Current = $null
+    $after = @{}
+    foreach ($id in $ids) { $after[$id] = Invoke-PBDetect $id }
+    @{ Results = $res; After = $after }
+}
+
+function Start-Apply([string]$Group) {
+    $sel = Get-SelectedTodo $Group
+    if (-not $sel -or $Script:Busy.tasks) { return }
+    $isClean = $Group -eq 'clean'
+    $lines = ($sel | ForEach-Object { '  -  ' + (T "task.$($_.Def.Id).title") }) -join "`n"
+    $title = if ($isClean) { T 'clean.confirmTitle' } else { T 'confirm.title' }
+    $body = if ($isClean) { T 'clean.confirmBody' } else { T 'confirm.body' }
+    $answer = [Windows.MessageBox]::Show($Window, ($body + "`n`n" + $lines), $title, 'OKCancel', $(if ($isClean) { 'Warning' } else { 'Question' }), 'Cancel')
+    if ($answer -ne 'OK') { return }
+    $ids = @($sel | ForEach-Object { $_.Def.Id })
+    $bytesBefore = 0; foreach ($s in $sel) { $bytesBefore += [double]$s.Bytes }
+    $Script:Busy.tasks = $true
+    Set-Status $(if ($isClean) { T 'home.cleaning' } else { T 'apply.restorePoint' }) (G 0xE895) $true
+    Update-Lists
+    Start-Background $ApplyWork @($ids, (-not $isClean)) {
+        param($out, $sync, $Group)
+        $o = Get-First $out
+        $ok = 0; $restart = $false; $freed = 0
+        if ($o) {
+            foreach ($id in $o.Results.Keys) {
+                $r = $o.Results[$id]
+                $before = $Tasks[$id].Bytes
+                if ($r.Ok) {
+                    $ok++; if ($r.Restart) { $restart = $true }
+                    Set-ScanResult $id $o.After[$id]
+                    $freed += [math]::Max(0.0, [double]($before - $Tasks[$id].Bytes))
+                    if ($Tasks[$id].State -eq 'todo') { $Tasks[$id].State = 'applied' }
+                    if ($Tasks[$id].Def.Group -ne 'clean') { $Tasks[$id].Info = $r.Info }
+                } else {
+                    $Tasks[$id].State = if ($r.Info -eq 'admin') { 'needsAdmin' } else { 'failed' }
+                    $Tasks[$id].Info = if ($r.Info -eq 'admin') { '' } else { $r.Info }
+                }
+            }
+        }
+        $Script:Busy.tasks = $false
+        if ($Group -eq 'clean') { Set-Status (TF 'home.cleanDone' @((Format-PBSize $freed))) (G 0xE73E) $false 'Done' }
+        else {
+            $msg = if ($restart) { T 'apply.doneRestart' } else { TF 'apply.done' @($ok) }
+            if ($sync.RestorePoint -eq $false) { $msg += '  ' + (T 'apply.restoreFail') }
+            Set-Status $msg (G 0xE73E) $false 'Done'
+        }
+        Update-Lists
+    } {
+        param($sync)
+        if ($sync.Current) { Set-Status (TF 'apply.running' @((T "task.$($sync.Current).title"))) (G 0xE895) $true }
+    } $Group
+}
+
+# ------------------------------------------------------------ memory ring
+
+$Inv = [Globalization.CultureInfo]::InvariantCulture
+$Script:RingShown = -1
+function Set-Ring([double]$Pct) {
+    $Pct = [Math]::Max(0.5, [Math]::Min(99.9, $Pct))
+    $Script:RingShown = $Pct
+    $r = 80.0; $cx = 88.0; $cy = 88.0
+    $a = ($Pct / 100.0) * 2 * [Math]::PI
+    $x = $cx + $r * [Math]::Sin($a); $y = $cy - $r * [Math]::Cos($a)
+    $large = if ($Pct -gt 50) { 1 } else { 0 }
+    $d = [string]::Format($Inv, 'M {0},{1} A {2},{2} 0 {3} 1 {4:0.###},{5:0.###}', $cx, ($cy - $r), $r, $large, $x, $y)
+    (Get-El 'RingArc').Data = [Windows.Media.Geometry]::Parse($d)
+    (Get-El 'RingValue').Text = '%' + [int][Math]::Round($Pct)
+    if ($script:Lang -ne 'tr') { (Get-El 'RingValue').Text = ([string][int][Math]::Round($Pct)) + '%' }
+}
+
+$Script:RingAnim = $null
+$Script:RingTimer = New-Object Windows.Threading.DispatcherTimer
+$Script:RingTimer.Interval = [TimeSpan]::FromMilliseconds(16)
+$Script:RingTimer.Add_Tick({
+    $a = $Script:RingAnim
+    if (-not $a) { $Script:RingTimer.Stop(); return }
+    $t = [Math]::Min(1.0, ((Get-Date) - $a.Start).TotalMilliseconds / 700.0)
+    $e = 1 - [Math]::Pow(1 - $t, 3)                     # ease-out
+    Set-Ring ($a.From + ($a.To - $a.From) * $e)
+    if ($t -ge 1) { $Script:RingAnim = $null; $Script:RingTimer.Stop() }
+})
+function Start-RingAnimation([double]$From, [double]$To) {
+    if (-not [Windows.SystemParameters]::ClientAreaAnimation) { Set-Ring $To; return }   # reduced motion
+    $Script:RingAnim = @{ From = $From; To = $To; Start = Get-Date }
+    $Script:RingTimer.Start()
+}
+
+$Script:VramCounters = $null
+function Get-VramUsed {
+    try {
+        if ($null -eq $Script:VramCounters) {
+            $cat = New-Object Diagnostics.PerformanceCounterCategory 'GPU Adapter Memory'
+            $Script:VramCounters = @($cat.GetInstanceNames() | ForEach-Object { New-Object Diagnostics.PerformanceCounter 'GPU Adapter Memory', 'Dedicated Usage', $_ })
+        }
+        $max = 0.0
+        foreach ($c in $Script:VramCounters) { $v = $c.NextValue(); if ($v -gt $max) { $max = $v } }
+        return $max
+    } catch { $Script:VramCounters = @(); return -1 }
+}
+
+function Update-Live {
+    $m = Get-PBMemory
+    if (-not $Script:RingAnim) { Set-Ring $m.Load }
+    (Get-El 'RamDetail').Text = TF 'home.ramFmt' @(('{0:N1}' -f ($m.Used / 1GB)), ('{0:N1}' -f ($m.Total / 1GB)))
+    $gpu = $Script:Gpus | Sort-Object Discrete -Descending | Select-Object -First 1
+    if ($gpu) {
+        (Get-El 'GpuName').Text = $gpu.Name
+        $used = Get-VramUsed
+        if ($used -ge 0 -and $gpu.Vram -gt 0) {
+            (Get-El 'VramBar').Value = [Math]::Min(100.0, [double](100 * $used / $gpu.Vram))
+            (Get-El 'VramText').Text = TF 'home.vramFmt' @((Format-PBSize $used), (Format-PBSize $gpu.Vram))
+        } else { (Get-El 'VramText').Text = T 'home.vramUnknown' }
+    }
+    return $m
+}
+
+$Script:LiveTimer = New-Object Windows.Threading.DispatcherTimer
+$Script:LiveTimer.Interval = [TimeSpan]::FromSeconds(2)
+$Script:LastAutoBoost = [datetime]::MinValue
+$Script:LiveTimer.Add_Tick({
+    $m = $null
+    if ($Window.IsVisible -and $Script:CurrentPage -eq 'home') { $m = Update-Live }
+    if ($Settings.autoBoost -and -not $Script:Busy.boost -and ((Get-Date) - $Script:LastAutoBoost).TotalMinutes -ge 10) {
+        if (-not $m) { $m = Get-PBMemory }
+        if ($m.Load -ge 85) { $Script:LastAutoBoost = Get-Date; Start-Boost -Auto }
+    }
+    if ($Script:ThemeMode -eq 'system' -and (Get-SystemTheme) -ne $script:Theme) { Set-Theme (Get-SystemTheme) }
+    try { Watch-Games } catch { }
+    if ($Script:ShowEvent) { try { if ($Script:ShowEvent.WaitOne(0)) { Show-Main } } catch { } }
+})
+
+# ------------------------------------------------------------ boost and background apps
+
+$BgWork = { param($mod, $sync) Import-Module $mod -DisableNameChecking; Get-PBBackgroundApps }
+function Start-BgList {
+    if ($Script:Busy.bg) { return }
+    $Script:Busy.bg = $true
+    Start-Background $BgWork @() {
+        param($out, $sync)
+        $Script:BgApps = @($out | ForEach-Object { $_ })
+        $Script:Busy.bg = $false
+        Update-BgList
+    }
+}
+
+function Update-BgList {
+    $list = Get-El 'BgList'; $list.Children.Clear()
+    $total = 0; foreach ($a in $Script:BgApps) { $total += $a.Bytes }
+    (Get-El 'BgSummary').Text = if ($Script:BgApps.Count) { TF 'home.bgSummary' @($Script:BgApps.Count, (Format-PBSize $total)) } else { T 'home.bgNone' }
+    foreach ($a in $Script:BgApps) {
+        if (-not $Script:BgChecked.ContainsKey($a.Name)) { $Script:BgChecked[$a.Name] = [bool]$a.Safe }
+        $g = New-Grid @('Auto', 'Auto', '*', 'Auto')
+        $g.Margin = '0,5,0,5'
+        $cb = New-Object Windows.Controls.CheckBox
+        $cb.Style = $Window.Resources['Check']; $cb.Margin = '0,0,14,0'; $cb.Tag = $a.Name
+        $cb.IsChecked = $Script:BgChecked[$a.Name]
+        [Windows.Automation.AutomationProperties]::SetName($cb, $a.Title)
+        $cb.Add_Click({ param($s, $e) $Script:BgChecked[$s.Tag] = [bool]$s.IsChecked })
+        Add-Cell $g $cb 0
+        $icon = Get-FileIcon $a.Path
+        if (-not $icon) { $icon = New-Tile 'E74C' 'memory' 24 }
+        $icon.Margin = '0,0,12,0'
+        Add-Cell $g $icon 1
+        $name = New-Object Windows.Controls.StackPanel; $name.Orientation = 'Horizontal'; $name.VerticalAlignment = 'Center'
+        $nt = New-Text $a.Title 14 'Text'; $nt.TextWrapping = 'NoWrap'; $nt.ToolTip = "$($a.Name).exe"
+        [void]$name.Children.Add($nt)
+        if ($a.Safe) { $p = New-Pill (G 0xE73E) (T 'home.bgSafe') 'Done'; $p.Margin = '10,0,0,0'; [void]$name.Children.Add($p) }
+        Add-Cell $g $name 2
+        $sz = New-Text (Format-PBSize $a.Bytes) 13 'Text2'; $sz.VerticalAlignment = 'Center'
+        Add-Cell $g $sz 3
+        [void]$list.Children.Add($g)
+    }
+}
+
+$BoostWork = { param($mod, $sync, $names, $auto) Import-Module $mod -DisableNameChecking; Invoke-PBBoost $names -Auto:$auto }
+function Start-Boost([switch]$Auto, [string]$GameName, $LaunchGame) {
+    # -GameName: a game is starting (or about to be launched by -LaunchGame); the game itself is never touched
+    if ($Script:Busy.boost) { if ($LaunchGame) { [void](Start-PBGame $LaunchGame) }; return }
+    $Script:Busy.boost = $true
+    $names = if ($Auto) { @() } else { @($Script:BgApps | Where-Object { $Script:BgChecked[$_.Name] } | ForEach-Object { $_.Name }) }
+    (Get-El 'BtnBoost').IsEnabled = $false
+    if (-not $Auto -and -not $GameName) { (Get-El 'BoostResult').Text = T 'home.boosting' }
+    if ($GameName) { Set-Status (TF 'games.launching' @($GameName)) (G 0xE945) $true }
+    $state = @{ Auto = [bool]$Auto; From = $Script:RingShown; Game = $GameName; Launch = $LaunchGame }
+    Start-Background $BoostWork @([string[]]$names, [bool]$Auto) {
+        param($out, $sync, $state)
+        $r = Get-First $out
+        $Script:Busy.boost = $false
+        (Get-El 'BtnBoost').IsEnabled = $true
+        if ($state.Launch) { [void](Start-PBGame $state.Launch) }
+        if (-not $r) { (Get-El 'BoostResult').Text = ''; if ($state.Game) { Set-Status '' }; return }
+        $msg = TF 'home.boostDone' @((Format-PBSize $r.Freed))
+        if ($r.Closed) { $msg += TF 'home.boostClosed' @($r.Closed) }
+        if ($state.Game) {
+            $gm = TF 'games.boosted' @($state.Game, (Format-PBSize $r.Freed))
+            Set-Status $gm (G 0xE945) $false 'Done'
+            if ($Script:TrayIcon -and -not $Window.IsActive) { $Script:TrayIcon.ShowBalloonTip(3000, (T 'app.title'), $gm, 'Info') }
+            Start-BgList
+        } elseif ($state.Auto) {
+            if ($Script:TrayIcon) { $Script:TrayIcon.ShowBalloonTip(3000, (T 'app.title'), (TF 'tray.autoBoost' @((Format-PBSize $r.Freed))), 'Info') }
+        } else {
+            (Get-El 'BoostResult').Text = $msg
+            Start-RingAnimation $(if ($state.From -ge 0) { $state.From } else { $r.Before }) $r.After
+            Start-BgList
+        }
+    } $null $state
+}
+
+function Invoke-GpuReset {
+    Invoke-PBGpuReset
+    Set-Status (T 'home.gpuDone') (G 0xE73E) $false 'Done'
+}
+
+# ------------------------------------------------------------ games: per-game optimization (profiles in games\*.json)
+
+$Script:Games = @()          # @{ Game = <Get-PBGames item>; State = <Get-PBGameState> }
+$Script:GamesLoaded = $false
+$Script:SeenGames = @{}      # exe names already running, so a game is boosted once per start
+$GamesWork = {
+    param($mod, $sync)
+    Import-Module $mod -DisableNameChecking
+    $h = Test-PBHybrid
+    foreach ($g in Get-PBGames) { @{ Game = $g; State = (Get-PBGameState $g $h) } }
+}
+function Start-GamesLoad {
+    if ($Script:Busy.games) { return }
+    $Script:Busy.games = $true
+    Start-Background $GamesWork @() {
+        param($out, $sync)
+        $Script:Games = @($out | ForEach-Object { $_ })
+        $Script:GamesLoaded = $true; $Script:Busy.games = $false
+        $Script:GameProcs = @($Script:Games | Where-Object { $_.Game.Exe } | ForEach-Object { [IO.Path]::GetFileNameWithoutExtension($_.Game.Exe) } | Select-Object -Unique)
+        Update-Games
+    }
+}
+
+function Test-GameOptimized($State) { foreach ($v in $State.Values) { if ($v -eq $false) { return $false } }; return $true }
+
+function Get-Tip($Tip) {
+    $p = $Tip.PSObject.Properties[$script:Lang]
+    if (-not $p) { $p = $Tip.PSObject.Properties['en'] }
+    if ($p) { return [string]$p.Value } else { return '' }
+}
+
+function Update-Games {
+    $head = Get-El 'GamesHeader'; $head.Children.Clear()
+    $list = Get-El 'List_games'; $list.Children.Clear()
+    # header: summary + automatic boost when a game starts
+    $hg = New-Grid @('Auto', '*', 'Auto'); $hg.Margin = '18,14,18,14'
+    Add-Cell $hg (New-Tile 'E945' 'gaming' 34) 0
+    $hs = New-Object Windows.Controls.StackPanel; $hs.Margin = '14,0,16,0'; $hs.VerticalAlignment = 'Center'
+    [void]$hs.Children.Add((New-Text (T 'games.autoBoost.title') 14.5 'Text' 'SemiBold'))
+    [void]$hs.Children.Add((New-Text (T 'games.autoBoost.desc') 12.5 'Text2'))
+    Add-Cell $hg $hs 1
+    $sw = New-Object Windows.Controls.CheckBox
+    $sw.Style = $Window.Resources['Switch']; $sw.IsChecked = [bool]$Settings.gameBoost
+    [Windows.Automation.AutomationProperties]::SetName($sw, (T 'games.autoBoost.title'))
+    $sw.Add_Click({ param($s, $e) $Settings.gameBoost = [bool]$s.IsChecked; Save-Settings; $Script:SeenGames = @{} })
+    Add-Cell $hg $sw 2
+    [void]$head.Children.Add($hg)
+    [void]$head.Children.Add((New-Separator 0))
+
+    if (-not $Script:GamesLoaded) { $t = New-Text (T 'games.loading') 14 'Text2'; $t.Margin = '18,14'; [void]$list.Children.Add($t); return }
+    if (-not $Script:Games) { $t = New-Text (T 'games.none') 14 'Text2'; $t.Margin = '18,14'; [void]$list.Children.Add($t); return }
+
+    $first = $true
+    foreach ($e in $Script:Games) {
+        $g = $e.Game; $st = $e.State
+        if (-not $first) { [void]$list.Children.Add((New-Separator 70)) }; $first = $false
+        $row = New-Grid @('Auto', '*', 'Auto'); $row.Margin = '18,14,18,14'
+        $icon = Get-FileIcon $g.Exe
+        if ($icon) { $icon.Width = 36; $icon.Height = 36 } else { $icon = New-Tile 'E7FC' 'gaming' 36 }
+        $icon.VerticalAlignment = 'Top'; $icon.Margin = '0,1,16,0'
+        Add-Cell $row $icon 0
+
+        $mid = New-Object Windows.Controls.StackPanel; $mid.Margin = '0,0,16,0'
+        $title = New-Object Windows.Controls.WrapPanel
+        $n = New-Text $g.Game 15 'Text' 'SemiBold'; $n.Margin = '0,0,10,0'; $n.VerticalAlignment = 'Center'
+        [void]$title.Children.Add($n)
+        [void]$title.Children.Add((New-Pill '' $(if ($g.Source -eq 'epic') { 'Epic' } else { 'Steam' }) 'Text2'))
+        if ($g.Profile) { $pp = New-Pill (G 0xE735) (T 'games.profile') 'Tint_gaming'; $pp.ToolTip = T 'games.profileHint'; [void]$title.Children.Add($pp) }
+        if ($g.Profile -and $g.Profile.PSObject.Properties['antiCheat'] -and $g.Profile.antiCheat) {
+            $ac = New-Pill (G 0xEA18) (T 'games.antiCheat') 'Text2'; $ac.ToolTip = T 'games.antiCheat.hint'
+            [Windows.Automation.AutomationProperties]::SetHelpText($ac, (T 'games.antiCheat.hint'))
+            [void]$title.Children.Add($ac)
+        }
+        [void]$mid.Children.Add($title)
+
+        $chips = New-Object Windows.Controls.WrapPanel; $chips.Margin = '0,8,0,0'
+        if (-not $g.Exe) { [void]$chips.Children.Add((New-Pill (G 0xE783) (T 'games.noExe') 'Warn')) }
+        foreach ($k in 'fso', 'priority', 'gpu') {
+            if ($null -eq $st[$k]) { continue }
+            $pill = if ($st[$k]) { New-Pill (G 0xE73E) (T "games.t.$k") 'Done' } else { New-Pill (G 0xE915) (T "games.t.$k") 'Text2' }
+            $pill.Margin = '0,0,6,6'; $pill.ToolTip = T "games.t.$k.hint"
+            [void]$chips.Children.Add($pill)
+        }
+        [void]$mid.Children.Add($chips)
+        if ($g.Profile -and $g.Profile.PSObject.Properties['tips']) {
+            foreach ($tip in @($g.Profile.tips)) {
+                $txt = Get-Tip $tip
+                if (-not $txt) { continue }
+                $tr = New-Grid @('Auto', '*'); $tr.Margin = '0,4,0,0'
+                $bulb = New-Glyph (G 0xEA80) 12 'Tint_gaming'; $bulb.VerticalAlignment = 'Top'; $bulb.Margin = '0,2,8,0'
+                Add-Cell $tr $bulb 0
+                Add-Cell $tr (New-Text $txt 12.5 'Text2') 1
+                [void]$mid.Children.Add($tr)
+            }
+        }
+        Add-Cell $row $mid 1
+
+        $act = New-Object Windows.Controls.StackPanel; $act.VerticalAlignment = 'Top'
+        $done = Test-GameOptimized $st
+        if ($g.Exe -and -not $done) {
+            $b = New-Button (T 'games.optimize') (G 0xEC4A) 'AccentButton'
+            $b.Tag = $e; $b.IsEnabled = $IsAdmin -and -not $Script:Busy.games
+            if (-not $IsAdmin) { $b.ToolTip = T 'state.needsAdmin'; [Windows.Controls.ToolTipService]::SetShowOnDisabled($b, $true) }
+            $b.Add_Click({ param($s, $ev) Start-GameAction 'optimize' $s.Tag })
+            [void]$act.Children.Add($b)
+        } elseif ($g.Exe) {
+            $ok = New-Pill (G 0xE73E) (T 'games.optimized') 'Done'; $ok.HorizontalAlignment = 'Center'; $ok.Margin = '0,4,0,4'
+            [void]$act.Children.Add($ok)
+        }
+        $l = New-Button (T 'games.launch') (G 0xE768); $l.Tag = $e; $l.Margin = '0,8,0,0'
+        $l.IsEnabled = [bool]($g.Launch -or $g.Exe)
+        $l.Add_Click({ param($s, $ev) Start-GameLaunch $s.Tag })
+        [void]$act.Children.Add($l)
+        if ($done -and @(Get-PBBackup | Where-Object { $_.task -eq "game:$($g.Id)" }).Count) {
+            $u = New-Button (T 'games.undo') (G 0xE7A7); $u.Tag = $e; $u.Margin = '0,8,0,0'
+            $u.IsEnabled = -not $Script:Busy.games
+            $u.Add_Click({ param($s, $ev) Start-GameAction 'revert' $s.Tag })
+            [void]$act.Children.Add($u)
+        }
+        Add-Cell $row $act 2
+        [void]$list.Children.Add($row)
+    }
+}
+
+$GameActionWork = {
+    param($mod, $sync, $action, $game)
+    Import-Module $mod -DisableNameChecking
+    $r = if ($action -eq 'optimize') { Invoke-PBGameOptimize $game } else { @{ Ok = $true; Info = "$(Invoke-PBGameRevert $game)" } }
+    @{ Result = $r; State = (Get-PBGameState $game (Test-PBHybrid)) }
+}
+function Start-GameAction([string]$Action, $Entry) {
+    if ($Script:Busy.games) { return }
+    $Script:Busy.games = $true
+    Update-Games
+    Start-Background $GameActionWork @($Action, $Entry.Game) {
+        param($out, $sync, $state)
+        $o = Get-First $out
+        $Script:Busy.games = $false
+        $name = $state.Entry.Game.Game
+        if ($o) {
+            $state.Entry.State = $o.State
+            if ($state.Action -eq 'revert') { Set-Status (TF 'games.reverted' @($name)) (G 0xE7A7) $false 'Done' }
+            elseif ($o.Result.Info -eq 'admin') { Set-Status (T 'deep.needsAdmin') (G 0xE72E) $false 'Warn' }
+            elseif ($o.Result.NeedsAdmin) { Set-Status (TF 'games.needsAdmin' @($name)) (G 0xE72E) $false 'Warn' }
+            else { Set-Status (TF 'games.done' @($name)) (G 0xE73E) $false 'Done' }
+        }
+        Update-Games
+    } $null @{ Entry = $Entry; Action = $Action }
+}
+
+function Start-GameLaunch($Entry) {
+    $g = $Entry.Game
+    if ($g.Exe) { $Script:SeenGames[[IO.Path]::GetFileNameWithoutExtension($g.Exe)] = $true }   # do not boost twice
+    Start-Boost -GameName $g.Game -LaunchGame $g
+}
+
+# called by the live timer: boosts once when a known game process appears
+function Watch-Games {
+    if (-not $Settings.gameBoost -or -not $Script:GameProcs) { return }
+    $running = @(Get-Process -Name $Script:GameProcs -ErrorAction SilentlyContinue | ForEach-Object { $_.ProcessName } | Select-Object -Unique)
+    foreach ($k in @($Script:SeenGames.Keys)) { if ($running -notcontains $k) { $Script:SeenGames.Remove($k) } }
+    foreach ($p in $running) {
+        if ($Script:SeenGames.ContainsKey($p)) { continue }
+        $Script:SeenGames[$p] = $true
+        $e = $Script:Games | Where-Object { $_.Game.Exe -and [IO.Path]::GetFileNameWithoutExtension($_.Game.Exe) -eq $p } | Select-Object -First 1
+        if ($e) { Write-PBLog "Game started: $($e.Game.Game)"; Start-Boost -GameName $e.Game.Game }
+    }
+}
+
+# ------------------------------------------------------------ deep clean
+
+$DeepWork = { param($mod, $sync) Import-Module $mod -DisableNameChecking; Get-PBDeepScan $sync }
+function Start-DeepScan {
+    if ($Script:Busy.deep) { return }
+    $Script:Busy.deep = $true
+    (Get-El 'BtnDeep').IsEnabled = $false
+    $panel = Get-El 'DeepPanel'; $panel.Visibility = 'Visible'; $panel.Children.Clear()
+    Set-Status (TF 'deep.scanning' @((T 'deep.step.apps'))) (G 0xE721) $true
+    Start-Background $DeepWork @() {
+        param($out, $sync)
+        $Script:DeepData = Get-First $out
+        $Script:Busy.deep = $false
+        (Get-El 'BtnDeep').IsEnabled = $true
+        Set-Status ''
+        Update-Deep
+    } {
+        param($sync)
+        if ($sync.Step) { Set-Status (TF 'deep.scanning' @((T "deep.step.$($sync.Step)"))) (G 0xE721) $true }
+    }
+}
+
+$DeepActionWork = { param($mod, $sync, $action, $arg) Import-Module $mod -DisableNameChecking; Invoke-PBDeepAction $action $arg }
+function Start-DeepAction($Button, [string]$Action, [string]$Arg, [string]$Label) {
+    $Button.IsEnabled = $false
+    Set-Status (TF 'deep.running' @($Label)) (G 0xE895) $true
+    $state = @{ Button = $Button; Label = $Label; Action = $Action }
+    Start-Background $DeepActionWork @($Action, $Arg) {
+        param($out, $sync, $state)
+        $r = [string](Get-First $out)
+        if ($r -eq 'admin') { Set-Status (T 'deep.needsAdmin') (G 0xE72E) $false 'Warn'; $state.Button.IsEnabled = $true; return }
+        if ($state.Action -in 'show', 'storage') { $state.Button.IsEnabled = $true; Set-Status ''; return }
+        Set-Status (TF 'deep.actionDone' @($state.Label)) (G 0xE73E) $false 'Done'
+        $state.Button.Content = New-Glyph (G 0xE73E) 13 'Done'
+    } $null $state
+}
+
+function New-DeepCard([string]$Title, [string]$Glyph, [string]$Hint) {
+    $card = New-Object Windows.Controls.Border
+    $card.Style = $Window.Resources['CardStyle']; $card.Padding = '0,0,0,6'
+    $sp = New-Object Windows.Controls.StackPanel
+    $head = New-Grid @('Auto', '*'); $head.Margin = '22,18,22,8'
+    Add-Cell $head (New-Tile $Glyph 'clean' 34) 0
+    $hs = New-Object Windows.Controls.StackPanel; $hs.Margin = '14,0,0,0'; $hs.VerticalAlignment = 'Center'
+    [void]$hs.Children.Add((New-Text $Title 16 'Text' 'SemiBold'))
+    if ($Hint) { [void]$hs.Children.Add((New-Text $Hint 13 'Text2')) }
+    Add-Cell $head $hs 1
+    [void]$sp.Children.Add($head)
+    $card.Child = $sp
+    return @{ Card = $card; Body = $sp }
+}
+function Add-DeepRow($Body, $Lead, [string]$Title, [string]$Sub, $Action, [bool]$First) {
+    if (-not $First) { [void]$Body.Children.Add((New-Separator 22)) }
+    $g = New-Grid @('Auto', '*', 'Auto'); $g.Margin = '22,10,22,10'
+    if ($Lead) { $Lead.Margin = '0,0,14,0'; Add-Cell $g $Lead 0 }
+    $mid = New-Object Windows.Controls.StackPanel; $mid.VerticalAlignment = 'Center'
+    $tt = New-Text $Title 14 'Text' 'SemiBold'; $tt.TextTrimming = 'CharacterEllipsis'; $tt.TextWrapping = 'NoWrap'; $tt.ToolTip = $Title
+    [void]$mid.Children.Add($tt)
+    if ($Sub) { $st = New-Text $Sub 12.5 'Text2'; $st.TextTrimming = 'CharacterEllipsis'; $st.TextWrapping = 'NoWrap'; $st.ToolTip = $Sub; [void]$mid.Children.Add($st) }
+    Add-Cell $g $mid 1
+    if ($Action) { $Action.Margin = '14,0,0,0'; $Action.VerticalAlignment = 'Center'; Add-Cell $g $Action 2 }
+    [void]$Body.Children.Add($g)
+}
+function New-ActionButton([string]$Text, [string]$Glyph, [string]$Action, [string]$Arg, [string]$Label) {
+    $b = New-Button $Text $Glyph
+    $b.Tag = @{ Action = $Action; Arg = $Arg; Label = $Label }
+    $b.Add_Click({ param($s, $e) Start-DeepAction $s $s.Tag.Action $s.Tag.Arg $s.Tag.Label })
+    return $b
+}
+
+function Update-Deep {
+    $panel = Get-El 'DeepPanel'; $panel.Children.Clear()
+    $d = $Script:DeepData
+    if (-not $d) { return }
+
+    # big apps
+    $c = New-DeepCard (T 'deep.apps') 'E74C' (T 'deep.appsHint')
+    $first = $true
+    foreach ($a in $d.Apps) {
+        $sub = (@($a.Publisher, (Format-PBSize $a.Bytes)) | Where-Object { $_ }) -join ('  ' + [char]0x00B7 + '  ')
+        $icon = Get-FileIcon $a.Icon; if (-not $icon) { $icon = New-Tile 'E74C' 'clean' 30 }
+        Add-DeepRow $c.Body $icon $a.Name $sub (New-ActionButton (T 'btn.uninstall') (G 0xE74D) 'uninstall' $a.Uninstall $a.Name) $first
+        $first = $false
+    }
+    if ($first) { Add-DeepRow $c.Body $null (T 'deep.nothing') '' $null $true }
+    [void]$panel.Children.Add($c.Card)
+
+    # windows space
+    $c = New-DeepCard (T 'deep.system') 'E770' ''
+    Add-DeepRow $c.Body (New-Tile 'E81E' 'clean' 30) (T 'deep.components') (T 'deep.componentsDesc') (New-ActionButton (T 'btn.shrink') (G 0xE74D) 'components' '' (T 'deep.components')) $true
+    if ($d.System.Reserved -eq 'Enabled') {
+        Add-DeepRow $c.Body (New-Tile 'E8B7' 'clean' 30) (T 'deep.reserved') (T 'deep.reservedDesc') (New-ActionButton (T 'btn.disable') (G 0xE711) 'reserved' '' (T 'deep.reserved')) $false
+    }
+    if ($d.System.Hiber -gt 0) {
+        Add-DeepRow $c.Body (New-Tile 'E708' 'clean' 30) (T 'deep.hiber') (TF 'deep.hiberDesc' @((Format-PBSize $d.System.Hiber))) (New-ActionButton (T 'btn.shrink') (G 0xE74D) 'hiber' '' (T 'deep.hiber')) $false
+    }
+    Add-DeepRow $c.Body (New-Tile 'E7B8' 'clean' 30) (T 'deep.compactos') (T 'deep.compactosDesc') (New-ActionButton (T 'btn.compress') (G 0xE7B8) 'compactos' '' (T 'deep.compactos')) $false
+    if ($d.System.WinOld -gt 0) {
+        Add-DeepRow $c.Body (New-Tile 'E81C' 'clean' 30) (T 'deep.winold') (TF 'deep.winoldDesc' @((Format-PBSize $d.System.WinOld))) (New-ActionButton (T 'btn.open') (G 0xE8A7) 'storage' '' (T 'deep.winold')) $false
+    }
+    [void]$panel.Children.Add($c.Card)
+
+    # compress games (CompactGUI idea)
+    if ($d.Games) {
+        $c = New-DeepCard (T 'deep.games') 'E7FC' (T 'deep.gamesHint')
+        $first = $true
+        foreach ($gm in $d.Games) {
+            $compressed = $gm.OnDisk -lt 0.9 * $gm.Bytes
+            $act = if ($compressed) { New-Pill (G 0xE73E) (T 'deep.compressed') 'Done' } else { New-ActionButton (T 'btn.compress') (G 0xE7B8) 'compactdir' $gm.Path $gm.Game }
+            Add-DeepRow $c.Body (New-Tile 'E7FC' 'gaming' 30) $gm.Game (TF 'deep.onDiskFmt' @((Format-PBSize $gm.Bytes), (Format-PBSize $gm.OnDisk))) $act $first
+            $first = $false
+        }
+        [void]$panel.Children.Add($c.Card)
+    }
+
+    # duplicates (czkawka idea) - copies go to the Recycle Bin, so this stays reversible
+    $c = New-DeepCard (T 'deep.dupes') 'E8C8' (T 'deep.dupesHint')
+    $first = $true
+    foreach ($du in $d.Dupes) {
+        $name = Split-Path $du.Keep -Leaf
+        $sub = (TF 'deep.copiesFmt' @($du.Copies.Count, (Format-PBSize $du.Bytes))) + '  ' + [char]0x00B7 + '  ' + (Split-Path $du.Keep -Parent)
+        $icon = Get-FileIcon $du.Keep; if (-not $icon) { $icon = New-Tile 'E8C8' 'clean' 30 }
+        Add-DeepRow $c.Body $icon $name $sub (New-ActionButton (T 'btn.recycleCopies') (G 0xE74D) 'recycle' ($du.Copies -join '|') $name) $first
+        $first = $false
+    }
+    if ($first) { Add-DeepRow $c.Body $null (T 'deep.nothing') '' $null $true }
+    [void]$panel.Children.Add($c.Card)
+
+    # large files
+    $c = New-DeepCard (T 'deep.large') 'E7C3' (T 'deep.largeHint')
+    $first = $true
+    foreach ($f in $d.Large) {
+        $icon = Get-FileIcon $f.Path; if (-not $icon) { $icon = New-Tile 'E7C3' 'clean' 30 }
+        Add-DeepRow $c.Body $icon (Split-Path $f.Path -Leaf) ((Format-PBSize $f.Bytes) + '  ' + [char]0x00B7 + '  ' + (Split-Path $f.Path -Parent)) (New-ActionButton (T 'btn.show') (G 0xE838) 'show' $f.Path (Split-Path $f.Path -Leaf)) $first
+        $first = $false
+    }
+    if ($first) { Add-DeepRow $c.Body $null (T 'deep.nothing') '' $null $true }
+    [void]$panel.Children.Add($c.Card)
+}
+
+# ------------------------------------------------------------ gpu page header
+
+function Update-GpuCards {
+    $grid = Get-El 'GpuCards'; $grid.Children.Clear()
+    $grid.Columns = [Math]::Max(1, [Math]::Min(2, $Script:Gpus.Count))
+    foreach ($g in ($Script:Gpus | Sort-Object Discrete -Descending)) {
+        $bd = New-Object Windows.Controls.Border
+        $bd.Style = $Window.Resources['CardStyle']; $bd.Margin = '6,0,6,6'; $bd.Padding = '18,16'
+        $row = New-Grid @('Auto', '*')
+        Add-Cell $row (New-Tile 'E7F4' 'gpu' 40) 0
+        $sp = New-Object Windows.Controls.StackPanel; $sp.Margin = '14,0,0,0'
+        $n = New-Text $g.Name 15 'Text' 'SemiBold'; $n.TextTrimming = 'CharacterEllipsis'; $n.TextWrapping = 'NoWrap'; $n.ToolTip = $g.Name
+        [void]$sp.Children.Add($n)
+        $meta = New-Object Windows.Controls.WrapPanel; $meta.Margin = '0,6,0,0'
+        [void]$meta.Children.Add((New-Pill (G 0xE7F4) $(if ($g.Discrete) { T 'gpu.discrete' } else { T 'gpu.integrated' }) 'Text2'))
+        if ($g.Vram -gt 0) { [void]$meta.Children.Add((New-Pill (G 0xE964) (Format-PBSize $g.Vram) 'Text2')) }
+        [void]$sp.Children.Add($meta)
+        if ($g.DriverDate) {
+            $age = [int]((Get-Date) - $g.DriverDate).TotalDays
+            $dt = New-Text (TF 'gpu.driverFmt' @($g.DriverVersion, $age)) 12.5 $(if ($age -gt 365) { 'Warn' } else { 'Text2' })
+            $dt.Margin = '0,6,0,0'
+            [void]$sp.Children.Add($dt)
+        }
+        Add-Cell $row $sp 1
+        $bd.Child = $row
+        [void]$grid.Children.Add($bd)
+    }
+}
+
+# ------------------------------------------------------------ report
+
+$ReportWork = { param($mod, $sync) Import-Module $mod -DisableNameChecking; Get-PBReport }
+function Start-Report {
+    if ($Script:Busy.report) { return }
+    $Script:Busy.report = $true
+    $list = Get-El 'List_report'; $list.Children.Clear()
+    $p = New-Text (T 'report.loading') 14 'Text2'; $p.Margin = '18,14'
+    [void]$list.Children.Add($p)
+    Start-Background $ReportWork @() {
+        param($out, $sync)
+        $Script:ReportData = @($out | ForEach-Object { $_ })
+        $Script:ReportLoaded = $true; $Script:Busy.report = $false
+        Update-Report
+    }
+}
+function Get-ReportLine($r) { TF $r.Key @($r.Args) }
+function Update-Report {
+    $list = Get-El 'List_report'; $list.Children.Clear()
+    if (-not $Script:ReportData) { $p = New-Text (T 'report.none') 14 'Text'; $p.Margin = '18,14'; [void]$list.Children.Add($p); return }
+    $order = @{ critical = 0; warn = 1; info = 2 }
+    $first = $true
+    foreach ($r in ($Script:ReportData | Sort-Object { $order[$_.Sev] })) {
+        if (-not $first) { [void]$list.Children.Add((New-Separator 18)) }; $first = $false
+        $row = New-Grid @('Auto', '*'); $row.Margin = '18,14'
+        $brush = @{ critical = 'Crit'; warn = 'Warn'; info = 'Todo' }[$r.Sev]
+        $glyph = @{ critical = (G 0xEA39); warn = (G 0xE7BA); info = (G 0xE946) }[$r.Sev]
+        $pill = New-Pill $glyph (T "sev.$($r.Sev)") $brush
+        $pill.VerticalAlignment = 'Top'; $pill.Margin = '0,0,14,0'; $pill.MinWidth = 92
+        Add-Cell $row $pill 0
+        $txt = New-Text (Get-ReportLine $r) 14 'Text'; $txt.LineHeight = 20
+        Add-Cell $row $txt 1
+        [void]$list.Children.Add($row)
+    }
+}
+
+# ------------------------------------------------------------ settings page
+
+function New-SettingRow([string]$Key, [string]$Glyph, [bool]$On, [bool]$Enabled, [scriptblock]$OnToggle, [string]$Desc) {
+    $g = New-Grid @('Auto', '*', 'Auto'); $g.Margin = '18,12'
+    Add-Cell $g (New-Tile $Glyph 'settings' 34) 0
+    $mid = New-Object Windows.Controls.StackPanel; $mid.Margin = '14,0,16,0'; $mid.VerticalAlignment = 'Center'
+    [void]$mid.Children.Add((New-Text (T "set.$Key.title") 14.5 'Text' 'SemiBold'))
+    $dt = New-Text $(if ($Desc) { $Desc } else { T "set.$Key.desc" }) 12.5 'Text2'
+    [void]$mid.Children.Add($dt)
+    if ($Key -eq 'weekly') { $Script:WeeklyDescText = $dt }
+    if (-not $Enabled) { $p = New-Pill (G 0xE72E) (T 'state.needsAdmin') 'Warn'; $p.Margin = '0,6,0,0'; $p.HorizontalAlignment = 'Left'; [void]$mid.Children.Add($p) }
+    Add-Cell $g $mid 1
+    $sw = New-Object Windows.Controls.CheckBox
+    $sw.Style = $Window.Resources['Switch']; $sw.IsChecked = $On; $sw.IsEnabled = $Enabled; $sw.Tag = $OnToggle
+    [Windows.Automation.AutomationProperties]::SetName($sw, (T "set.$Key.title"))
+    $sw.Add_Click({ param($s, $e) try { & $s.Tag ([bool]$s.IsChecked) } catch { Set-Status $_.Exception.Message (G 0xE783) $false 'Crit'; $s.IsChecked = -not $s.IsChecked } })
+    Add-Cell $g $sw 2
+    return $g
+}
+
+function Update-SettingsPage {
+    (Get-El 'BackupCount').Text = TF 'settings.backupCount' @(@(Get-PBBackup).Count)
+    (Get-El 'DataPath').Text = Join-Path $env:ProgramData 'BoostDeck'
+    $list = Get-El 'List_settings'; $list.Children.Clear()
+    $auto = $false; try { $auto = Get-PBAutostart } catch { }
+    [void]$list.Children.Add((New-SettingRow 'autostart' 'E7E8' $auto $true {
+        param($on) [void](Set-PBAutostart $on); if ($on) { Enable-Tray } }))
+    [void]$list.Children.Add((New-Separator 66))
+    [void]$list.Children.Add((New-SettingRow 'autoBoost' 'E945' ([bool]$Settings.autoBoost) $true {
+        param($on) $Settings.autoBoost = $on; Save-Settings }))
+    [void]$list.Children.Add((New-Separator 66))
+    $sch = $null; try { $sch = Get-PBSchedule } catch { }
+    $Script:WeeklyOn = [bool]$sch
+    # the registered task is the source of truth unless a change is still waiting to be saved
+    if ($sch -and -not $Script:SchedTimer.IsEnabled) { $Settings.weeklyDay = $sch.Day; $Settings.weeklyTime = $sch.Time }
+    [void]$list.Children.Add((New-SettingRow 'weekly' 'E81C' $Script:WeeklyOn $IsAdmin {
+        param($on) Set-Weekly $on } (Get-WeeklyText)))
+    [void]$list.Children.Add((New-ScheduleEditor $IsAdmin))
+    Update-About
+}
+
+# ------------------------------------------------------------ weekly cleanup day and time
+
+$Script:WeeklyOn = $false
+function Get-Culture2 { [Globalization.CultureInfo]::GetCultureInfo($script:Lang) }
+function Format-Cap([string]$s) { (Get-Culture2).TextInfo.ToUpper($s.Substring(0, 1)) + $s.Substring(1) }
+function Get-DayName([int]$Day) { Format-Cap ((Get-Culture2).DateTimeFormat.GetDayName([DayOfWeek]$Day)) }
+function Get-WeeklyText { TF 'set.weekly.desc' @((Get-DayName ([int]$Settings.weeklyDay)), $Settings.weeklyTime) }
+
+function Save-Schedule {
+    $Script:SchedTimer.Stop()
+    if (-not $Script:WeeklyOn -or -not $IsAdmin) { return }
+    try {
+        Set-PBSchedule ([int]$Settings.weeklyDay) $Settings.weeklyTime
+        Set-Status (TF 'sched.saved' @((Get-DayName ([int]$Settings.weeklyDay)), $Settings.weeklyTime)) (G 0xE73E) $false 'Done'
+    } catch { Set-Status $_.Exception.Message (G 0xE783) $false 'Crit' }
+}
+# saves shortly after the last click, so stepping through hours does not re-register the task each time
+$Script:SchedTimer = New-Object Windows.Threading.DispatcherTimer
+$Script:SchedTimer.Interval = [TimeSpan]::FromMilliseconds(900)
+$Script:SchedTimer.Add_Tick({ Save-Schedule })
+
+function Set-Weekly([bool]$On) {
+    $Script:SchedTimer.Stop()
+    if ($On) { Set-PBSchedule ([int]$Settings.weeklyDay) $Settings.weeklyTime } else { Remove-PBSchedule }
+    $Script:WeeklyOn = $On
+    $Tasks['schedule_weekly'].State = if ($On) { 'done' } else { 'todo' }
+    Save-Settings
+}
+
+function Request-ScheduleSave {
+    $h, $m = $Settings.weeklyTime.Split(':')
+    $Script:HourText.Text = $h; $Script:MinuteText.Text = $m
+    $Script:WeeklyDescText.Text = Get-WeeklyText
+    Save-Settings
+    $Script:SchedTimer.Stop(); $Script:SchedTimer.Start()
+}
+
+function Step-Time([string]$Part, [int]$Direction) {
+    $h, $m = $Settings.weeklyTime.Split(':') | ForEach-Object { [int]$_ }
+    if ($Part -eq 'h') { $h = ($h + $Direction + 24) % 24 }
+    elseif ($Direction -gt 0) { $m = ([int][math]::Floor($m / 5) * 5 + 5) % 60 }
+    else { $m = ([int][math]::Ceiling($m / 5) * 5 + 55) % 60 }
+    $Settings.weeklyTime = '{0:00}:{1:00}' -f $h, $m
+    Request-ScheduleSave
+}
+
+function New-StepButton([string]$Part, [int]$Direction, [string]$NameKey) {
+    $b = New-Object Windows.Controls.Button
+    $b.Style = $Window.Resources['SmallButton']; $b.Padding = '0'; $b.Width = 30; $b.Height = 30
+    $b.Content = New-Glyph $(if ($Direction -gt 0) { G 0xE710 } else { G 0xE738 }) 11 'Text'
+    $b.Tag = @{ Part = $Part; Direction = $Direction }
+    $b.ToolTip = T $NameKey
+    [Windows.Automation.AutomationProperties]::SetName($b, (T $NameKey))
+    $b.Add_Click({ param($s, $e) Step-Time $s.Tag.Part $s.Tag.Direction })
+    return $b
+}
+
+function New-ScheduleEditor([bool]$Enabled) {
+    $panel = New-Object Windows.Controls.StackPanel
+    $panel.Margin = '66,0,18,12'; $panel.IsEnabled = $Enabled
+
+    $days = New-Object Windows.Controls.ListBox
+    $days.Template = $Window.Resources['BareList']
+    $days.ItemContainerStyle = $Window.Resources['Chip']
+    $days.ItemsPanel = $Window.Resources['Horizontal']
+    [Windows.Automation.AutomationProperties]::SetName($days, (T 'sched.day'))
+    $fmt = (Get-Culture2).DateTimeFormat
+    $first = [int]$fmt.FirstDayOfWeek
+    for ($i = 0; $i -lt 7; $i++) {
+        $d = ($first + $i) % 7
+        $item = New-Object Windows.Controls.ListBoxItem
+        $item.Content = Format-Cap ($fmt.AbbreviatedDayNames[$d]); $item.Tag = $d; $item.ToolTip = Get-DayName $d
+        [Windows.Automation.AutomationProperties]::SetName($item, (Get-DayName $d))
+        [void]$days.Items.Add($item)
+        if ($d -eq [int]$Settings.weeklyDay) { $days.SelectedItem = $item }
+    }
+    $days.Add_SelectionChanged({ param($s, $e) if ($s.SelectedItem) { $Settings.weeklyDay = [int]$s.SelectedItem.Tag; Request-ScheduleSave } })
+    [void]$panel.Children.Add($days)
+
+    $row = New-Object Windows.Controls.StackPanel; $row.Orientation = 'Horizontal'; $row.Margin = '0,4,0,0'
+    $clock = New-Glyph (G 0xE823) 15 'Text2'; $clock.Margin = '2,0,12,0'
+    [void]$row.Children.Add($clock)
+    $h, $m = $Settings.weeklyTime.Split(':')
+    foreach ($part in 'h', 'm') {
+        if ($part -eq 'm') { $colon = New-Text ':' 18 'Text' 'SemiBold'; $colon.Margin = '10,0,10,0'; $colon.VerticalAlignment = 'Center'; [void]$row.Children.Add($colon) }
+        $keys = if ($part -eq 'h') { 'sched.hourDown', 'sched.hourUp' } else { 'sched.minuteDown', 'sched.minuteUp' }
+        [void]$row.Children.Add((New-StepButton $part -1 $keys[0]))
+        $val = New-Text $(if ($part -eq 'h') { $h } else { $m }) 18 'Text' 'SemiBold'
+        $val.Width = 38; $val.TextAlignment = 'Center'; $val.VerticalAlignment = 'Center'
+        if ($part -eq 'h') { $Script:HourText = $val } else { $Script:MinuteText = $val }
+        [void]$row.Children.Add($val)
+        [void]$row.Children.Add((New-StepButton $part 1 $keys[1]))
+    }
+    [void]$panel.Children.Add($row)
+    return $panel
+}
+
+# ------------------------------------------------------------ about: version, repository and credits
+
+function New-LinkButton([string]$Text, [string]$Glyph, [string]$Url, [string]$Style = 'SmallButton') {
+    $b = New-Button $Text $Glyph $Style
+    $b.Tag = $Url; $b.Margin = '0,0,8,8'
+    $b.IsEnabled = [bool]$Url
+    $b.ToolTip = if ($Url) { $Url } else { T 'about.noRepo' }
+    [Windows.Controls.ToolTipService]::SetShowOnDisabled($b, $true)
+    $b.Add_Click({ param($s, $e) Open-Link $s.Tag })
+    return $b
+}
+
+function Update-About {
+    $panel = Get-El 'AboutPanel'; $panel.Children.Clear()
+    [void]$panel.Children.Add((New-Text "$(T 'app.title')  v$AppVersion" 15 'Text' 'SemiBold'))
+    $t = New-Text (T 'settings.aboutText') 13 'Text2'; $t.Margin = '0,2,0,12'
+    [void]$panel.Children.Add($t)
+
+    $row = New-Object Windows.Controls.WrapPanel
+    [void]$row.Children.Add((New-LinkButton (T 'about.star') (G 0xE735) $RepoUrl 'AccentButton'))
+    [void]$row.Children.Add((New-LinkButton (T 'about.source') (G 0xE943) $RepoUrl))
+    [void]$row.Children.Add((New-LinkButton (T 'about.issue') (G 0xEBE8) $(if ($RepoUrl) { "$RepoUrl/issues" } else { '' })))
+    [void]$row.Children.Add((New-LinkButton (T 'about.license') (G 0xE8A5) $(if ($RepoUrl) { "$RepoUrl/blob/main/LICENSE" } else { '' })))
+    [void]$panel.Children.Add($row)
+
+    $h = New-Text (T 'about.credits') 13 'Text2' 'SemiBold'; $h.Margin = '0,8,0,8'
+    [void]$panel.Children.Add($h)
+    $row = New-Object Windows.Controls.WrapPanel
+    foreach ($c in $Credits) { [void]$row.Children.Add((New-LinkButton $c[0] (G 0xE71B) $c[1])) }
+    [void]$panel.Children.Add($row)
+}
+
+# ------------------------------------------------------------ tray
+
+$Script:TrayIcon = $null
+$Script:Exiting = $false
+function Show-Main {
+    if (-not $Window.IsVisible) { $Window.Show() }
+    if ($Window.WindowState -eq 'Minimized') { $Window.WindowState = 'Normal' }
+    $Window.Activate() | Out-Null
+    if (-not $Script:Started) { Start-FirstLoad }
+}
+function Enable-Tray {
+    if ($Script:TrayIcon) { return }
+    $ni = New-Object System.Windows.Forms.NotifyIcon
+    $ni.Icon = if (Test-Path $IconFile) { New-Object System.Drawing.Icon $IconFile } else { [System.Drawing.SystemIcons]::Application }
+    $ni.Text = T 'app.title'
+    $menu = New-Object System.Windows.Forms.ContextMenuStrip
+    [void]$menu.Items.Add((T 'tray.open'), $null, { Show-Main })
+    [void]$menu.Items.Add((T 'tray.boost'), $null, { Start-Boost })
+    [void]$menu.Items.Add((T 'tray.gpu'), $null, { Invoke-GpuReset })
+    [void]$menu.Items.Add('-')
+    [void]$menu.Items.Add((T 'tray.exit'), $null, { $Script:Exiting = $true; $Window.Close() })
+    $ni.ContextMenuStrip = $menu
+    $ni.Add_MouseClick({ param($s, $e) if ($e.Button -eq 'Left') { Show-Main } })
+    $ni.Visible = $true
+    $Script:TrayIcon = $ni
+}
+
+# ------------------------------------------------------------ wire up
+
+$nav.Add_SelectionChanged({ if ($nav.SelectedItem) { Show-Page $nav.SelectedItem.Tag } })
+(Get-El 'BtnScan').Add_Click({ Start-Scan })
+(Get-El 'BtnApply').Add_Click({ Start-Apply $Script:CurrentPage })
+(Get-El 'BtnClean').Add_Click({ Start-Apply 'clean' })
+(Get-El 'BtnBoost').Add_Click({ Start-Boost })
+(Get-El 'BtnGpuReset').Add_Click({ Invoke-GpuReset })
+(Get-El 'BtnDeep').Add_Click({ Start-DeepScan })
+(Get-El 'BtnBgToggle').Add_Click({
+    $p = Get-El 'BgPanel'
+    $open = $p.Visibility -ne 'Visible'
+    $p.Visibility = if ($open) { 'Visible' } else { 'Collapsed' }
+    (Get-El 'BgChevron').Text = if ($open) { G 0xE70E } else { G 0xE70D }
+})
+(Get-El 'BtnReportRefresh').Add_Click({ $Script:ReportLoaded = $false; Start-Report })
+(Get-El 'BtnReportSave').Add_Click({
+    $file = Join-Path ([Environment]::GetFolderPath('Desktop')) ('BoostDeck-report-{0:yyyyMMdd-HHmm}.txt' -f (Get-Date))
+    $info = Get-PBSystemInfo
+    $lines = @("BoostDeck - $(Get-Date)", "$($info.Computer) | $($info.Cpu) | $($info.RamTotal) GB | $($info.Gpu)", '')
+    $lines += $Script:ReportData | ForEach-Object { '[' + (T "sev.$($_.Sev)") + '] ' + (Get-ReportLine $_) }
+    $lines | Set-Content $file -Encoding UTF8
+    Set-Status (TF 'report.saved' @($file)) (G 0xE73E) $false 'Done'
+})
+(Get-El 'BtnLogs').Add_Click({
+    $d = Join-Path $env:ProgramData 'BoostDeck'
+    if (-not (Test-Path $d)) { New-Item -ItemType Directory -Force $d | Out-Null }
+    Start-Process explorer.exe $d
+})
+(Get-El 'BtnRevert').Add_Click({
+    if (-not @(Get-PBBackup).Count) { Set-Status (T 'revert.none') (G 0xE946); return }
+    $a = [Windows.MessageBox]::Show($Window, (T 'revert.confirm'), (T 'btn.revert'), 'OKCancel', 'Warning', 'Cancel')
+    if ($a -ne 'OK') { return }
+    $n = Invoke-PBRevert
+    Set-Status (TF 'revert.done' @($n)) (G 0xE777) $false 'Done'
+    Update-SettingsPage
+    Start-Scan
+})
+
+$themeBox = Get-El 'ThemeBox'
+$ThemeGlyphs = @{ system = (G 0xE7F4); dark = (G 0xE708); light = (G 0xE706) }
+foreach ($k in $ThemeModes) {
+    $item = New-Object Windows.Controls.ListBoxItem
+    $sp = New-Object Windows.Controls.StackPanel; $sp.Orientation = 'Horizontal'
+    $g = New-Glyph $ThemeGlyphs[$k] 14 'Text'; $g.Margin = '0,0,8,0'
+    [void]$sp.Children.Add($g)
+    $t = New-Object Windows.Controls.TextBlock; $t.Tag = "t:theme.$k"; $t.VerticalAlignment = 'Center'
+    [void]$sp.Children.Add($t)
+    $item.Content = $sp; $item.Tag = $k; $item.MinWidth = 120
+    [void]$themeBox.Items.Add($item)
+    if ($k -eq $ThemeMode) { $themeBox.SelectedItem = $item }
+}
+$themeBox.Add_SelectionChanged({
+    if (-not $themeBox.SelectedItem) { return }
+    $script:ThemeMode = $themeBox.SelectedItem.Tag
+    Set-Theme (Resolve-Theme)
+    $Settings.themeMode = $script:ThemeMode; Save-Settings
+})
+
+$star = Get-El 'BtnStar'
+$star.IsEnabled = [bool]$RepoUrl
+$star.Add_Click({ Open-Link $RepoUrl })
+(Get-El 'VersionText').Text = "v$AppVersion"
+
+$langBox = Get-El 'LangBox'
+foreach ($k in $Languages.Keys) {
+    $item = New-Object Windows.Controls.ListBoxItem
+    $item.Content = $Languages[$k]._name; $item.Tag = $k; $item.MinWidth = 110
+    [void]$langBox.Items.Add($item)
+    if ($k -eq $Lang) { $langBox.SelectedItem = $item }
+}
+$Script:SyncingLang = $false
+function Set-AppLanguage([string]$Code, [bool]$Save) {
+    $script:Lang = $Code
+    if ($Save) { $Settings.lang = $Code; Save-Settings }
+    Update-Texts; Update-Lists; Update-BgList; Update-Games; Update-Live | Out-Null
+    if ($Script:ReportLoaded) { Update-Report }
+    if ($Script:DeepData) { Update-Deep }
+    Show-Page $Script:CurrentPage
+    # keep the list on the Settings page in step without firing its handler again
+    $Script:SyncingLang = $true
+    foreach ($it in $langBox.Items) { if ($it.Tag -eq $Code) { $langBox.SelectedItem = $it } }
+    $Script:SyncingLang = $false
+}
+$langBox.Add_SelectionChanged({
+    if ($Script:SyncingLang -or -not $langBox.SelectedItem) { return }
+    Set-AppLanguage $langBox.SelectedItem.Tag $true
+})
+
+# ------------------------------------------------------------ first start: choose a language (English preselected)
+
+function Show-Welcome {
+    $list = Get-El 'WelcomeLangs'
+    foreach ($k in $Languages.Keys) {
+        $item = New-Object Windows.Controls.ListBoxItem
+        $item.Content = $Languages[$k]._name; $item.Tag = $k
+        [Windows.Automation.AutomationProperties]::SetName($item, $Languages[$k]._name)
+        [void]$list.Items.Add($item)
+        if ($k -eq $script:Lang) { $list.SelectedItem = $item }
+    }
+    if (Test-Path $IconPng) { try { (Get-El 'WelcomeIcon').Source = New-Object Windows.Media.Imaging.BitmapImage ([Uri]$IconPng) } catch { } }
+    # picking a language previews it right away; it is saved only with Continue
+    $list.Add_SelectionChanged({ $l = Get-El 'WelcomeLangs'; if ($l.SelectedItem) { Set-AppLanguage $l.SelectedItem.Tag $false } })
+    $list.Add_MouseDoubleClick({ Close-Welcome })
+    (Get-El 'BtnWelcome').IsDefault = $true
+    (Get-El 'BtnWelcome').Add_Click({ Close-Welcome })
+    (Get-El 'Welcome').Visibility = 'Visible'
+    $Window.Add_ContentRendered({
+        $l = Get-El 'WelcomeLangs'
+        if ($l.SelectedItem) { $c = $l.ItemContainerGenerator.ContainerFromItem($l.SelectedItem); if ($c) { [void]$c.Focus() } }
+    })
+}
+function Close-Welcome {
+    $Settings.lang = $script:Lang; Save-Settings
+    (Get-El 'BtnWelcome').IsDefault = $false
+    (Get-El 'Welcome').Visibility = 'Collapsed'
+}
+
+$Window.Add_Closing({ param($s, $e)
+    if ($Script:TrayIcon -and -not $Script:Exiting) {
+        $e.Cancel = $true
+        $Window.Hide()
+        if (-not $Settings.trayHintShown) {
+            $Script:TrayIcon.ShowBalloonTip(3000, (T 'app.title'), (T 'tray.hidden'), 'Info')
+            $Settings.trayHintShown = $true; Save-Settings
+        }
+    }
+})
+$Window.Add_Closed({
+    if ($Script:SchedTimer.IsEnabled) { Save-Schedule }   # do not lose a change made just before closing
+    if ($Script:TrayIcon) { $Script:TrayIcon.Visible = $false; $Script:TrayIcon.Dispose() }
+    if ([Windows.Application]::Current) { [Windows.Application]::Current.Shutdown() }
+})
+
+# ------------------------------------------------------------ start
+
+$info = Get-PBSystemInfo
+(Get-El 'MachineName').Text = $info.Computer
+Update-Texts
+Update-Lists
+Update-BgList
+Update-Games
+Set-Ring (Get-PBMemory).Load
+$nav.SelectedIndex = 0
+
+$Script:Started = $false
+function Start-FirstLoad {
+    $Script:Started = $true
+    Update-Live | Out-Null
+    Start-Scan
+    Start-BgList
+}
+
+# ------------------------------------------------------------ screenshot mode (docs / tests)
+
+if ($Screenshot) {
+    foreach ($t in Get-PBTaskList) { Set-ScanResult $t.Id (Invoke-PBDetect $t.Id) }
+    $Script:BgApps = @(Get-PBBackgroundApps)
+    $h = Test-PBHybrid
+    $Script:Games = @(Get-PBGames | ForEach-Object { @{ Game = $_; State = (Get-PBGameState $_ $h) } }); $Script:GamesLoaded = $true
+    Update-Lists; Update-BgList; Update-Games; Update-Live | Out-Null
+    if ($Page -eq 'report') { $Script:ReportData = @(Get-PBReport); $Script:ReportLoaded = $true; Update-Report }
+    if ($Deep) { $Script:DeepData = Get-PBDeepScan; (Get-El 'DeepPanel').Visibility = 'Visible'; Update-Deep; (Get-El 'BgPanel').Visibility = 'Visible'; $Full = $true }
+    $idx = @($NavDef.Keys).IndexOf($Page)
+    $nav.SelectedIndex = [Math]::Max(0, $idx)
+    (Get-El 'MachineName').Text = ''          # screenshots go into the public README: no PC model in them
+    if ($Page -eq 'welcome') { Show-Welcome }
+    $Window.WindowStartupLocation = 'Manual'; $Window.Left = -20000; $Window.Top = 0; $Window.ShowActivated = $false
+    $Window.Add_ContentRendered({
+        $Window.Dispatcher.BeginInvoke([Action]{
+            # -Full (implied by -Deep) renders the whole scrollable content, taller than any screen
+            $root = if ($Full) { (Get-El 'Scroller').Content } else { $Window.Content }
+            $w = [int]$root.ActualWidth; $h = [int]$root.ActualHeight
+            $dv = New-Object Windows.Media.DrawingVisual
+            $dc = $dv.RenderOpen()
+            $dc.DrawRectangle($Window.Resources['Bg'], $null, (New-Object Windows.Rect 0, 0, $w, $h))
+            $dc.DrawRectangle((New-Object Windows.Media.VisualBrush $root), $null, (New-Object Windows.Rect 0, 0, $w, $h))
+            $dc.Close()
+            $rtb = New-Object Windows.Media.Imaging.RenderTargetBitmap $w, $h, 96, 96, ([Windows.Media.PixelFormats]::Pbgra32)
+            $rtb.Render($dv)
+            $enc = New-Object Windows.Media.Imaging.PngBitmapEncoder
+            $enc.Frames.Add([Windows.Media.Imaging.BitmapFrame]::Create($rtb))
+            $fs = [IO.File]::Create($Screenshot); $enc.Save($fs); $fs.Close()
+            $Window.Close()
+        }, [Windows.Threading.DispatcherPriority]::ApplicationIdle) | Out-Null
+    })
+    [void]$Window.ShowDialog()
+    return
+}
+
+# first run as BoostDeck.exe: add a Start menu entry so it can be found and pinned like any app
+if ($Hosted) {
+    try {
+        $lnk = Join-Path ([Environment]::GetFolderPath('Programs')) 'BoostDeck.lnk'
+        $exe = Join-Path $Root 'BoostDeck.exe'
+        $sh = New-Object -ComObject WScript.Shell
+        # remove the entry of the old name ("PC Bakim"), but only if it is ours
+        $oldLnk = Join-Path ([Environment]::GetFolderPath('Programs')) 'PC Bakim.lnk'
+        if ((Test-Path $oldLnk) -and $sh.CreateShortcut($oldLnk).TargetPath -like '*\PCBakim.exe') { Remove-Item $oldLnk -Force }
+        if (-not (Test-Path $lnk) -or $sh.CreateShortcut($lnk).TargetPath -ne $exe) {
+            $s = $sh.CreateShortcut($lnk)
+            $s.TargetPath = $exe; $s.WorkingDirectory = $Root; $s.IconLocation = "$exe,0"; $s.Description = 'BoostDeck'
+            $s.Save()
+        }
+    } catch { }
+}
+
+# single instance: BoostDeck.exe signals this event when it is started a second time
+$Script:ShowEvent = $null
+try { $Script:ShowEvent = [Threading.EventWaitHandle]::OpenExisting('Local\BoostDeck.Show') } catch { }
+
+try { Update-PBLegacyTasks } catch { }   # tasks made by "PC Bakim" are re-created for BoostDeck
+if ($Tray -or (Get-PBAutostart)) { Enable-Tray }
+if ($AskLanguage) { Show-Welcome }
+if (-not $IsAdmin) { Set-Status (T 'admin.previewOnly') (G 0xE72E) $false 'Warn' }
+Start-GamesLoad                     # needed in the tray too: automatic boost when a game starts
+if ($Tray) { Start-BgList }
+$Script:LiveTimer.Start()
+
+$app = [Windows.Application]::Current
+if (-not $app) { $app = New-Object Windows.Application }
+$app.ShutdownMode = 'OnExplicitShutdown'
+if (-not $Tray) {
+    $Window.Add_ContentRendered({ if (-not $Script:Started) { Start-FirstLoad } })
+    $Window.Show()
+}
+[void]$app.Run()

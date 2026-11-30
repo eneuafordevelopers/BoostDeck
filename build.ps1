@@ -1,0 +1,91 @@
+<#
+.SYNOPSIS
+  Builds BoostDeck.exe (and the app icon) with the C# compiler that ships with Windows.
+  No SDK or download needed:  powershell -ExecutionPolicy Bypass -File build.ps1
+#>
+param([switch]$Icon)
+$ErrorActionPreference = 'Stop'
+$root = $PSScriptRoot
+$src = Join-Path $root 'src'
+
+function New-AppIcon {
+    Add-Type -AssemblyName PresentationCore, PresentationFramework, WindowsBase
+    function Get-Png([int]$size) {
+        $s = [double]$size
+        $dv = New-Object Windows.Media.DrawingVisual
+        $dc = $dv.RenderOpen()
+        $grad = New-Object Windows.Media.LinearGradientBrush ([Windows.Media.Color]::FromRgb(0x7A, 0x6C, 0xFF)), ([Windows.Media.Color]::FromRgb(0x1E, 0x8B, 0xFF)), 45
+        $dc.DrawRoundedRectangle($grad, $null, (New-Object Windows.Rect 0, 0, $s, $s), ($s * 0.23), ($s * 0.23))
+        # memory ring (the app's signature), open at the top-right like a gauge
+        $r = $s * 0.30; $cx = $s / 2; $cy = $s / 2
+        $pen = New-Object Windows.Media.Pen ([Windows.Media.Brushes]::White), ([Math]::Max(1.5, $s * 0.085))
+        $pen.StartLineCap = 'Round'; $pen.EndLineCap = 'Round'
+        $a0 = 75 * [Math]::PI / 180; $a1 = 25 * [Math]::PI / 180
+        $p0 = New-Object Windows.Point ($cx + $r * [Math]::Sin($a0)), ($cy - $r * [Math]::Cos($a0))
+        $p1 = New-Object Windows.Point ($cx + $r * [Math]::Sin($a1)), ($cy - $r * [Math]::Cos($a1))
+        $geo = New-Object Windows.Media.StreamGeometry
+        $ctx = $geo.Open()
+        $ctx.BeginFigure($p0, $false, $false)
+        $ctx.ArcTo($p1, (New-Object Windows.Size $r, $r), 0, $true, 'Clockwise', $true, $true)
+        $ctx.Close()
+        $dc.DrawGeometry($null, $pen, $geo)
+        # lightning bolt
+        $ft = New-Object Windows.Media.FormattedText ([string][char]0xE945), ([Globalization.CultureInfo]::InvariantCulture), 'LeftToRight',
+            (New-Object Windows.Media.Typeface 'Segoe Fluent Icons'), ($s * 0.34), ([Windows.Media.Brushes]::White), 1.0
+        $dc.DrawText($ft, (New-Object Windows.Point ($cx - $ft.Width / 2), ($cy - $ft.Height / 2)))
+        $dc.Close()
+        $rtb = New-Object Windows.Media.Imaging.RenderTargetBitmap $size, $size, 96, 96, ([Windows.Media.PixelFormats]::Pbgra32)
+        $rtb.Render($dv)
+        $enc = New-Object Windows.Media.Imaging.PngBitmapEncoder
+        $enc.Frames.Add([Windows.Media.Imaging.BitmapFrame]::Create($rtb))
+        $ms = New-Object IO.MemoryStream
+        $enc.Save($ms)
+        return , $ms.ToArray()
+    }
+    $sizes = 16, 20, 24, 32, 40, 48, 64, 128, 256
+    $pngs = @{}
+    foreach ($z in $sizes) { $pngs[$z] = Get-Png $z }
+    [IO.File]::WriteAllBytes((Join-Path $src 'app.png'), $pngs[256])
+    # .ico with PNG-compressed entries (Windows Vista and later)
+    $ms = New-Object IO.MemoryStream
+    $bw = New-Object IO.BinaryWriter $ms
+    $bw.Write([uint16]0); $bw.Write([uint16]1); $bw.Write([uint16]$sizes.Count)
+    $offset = 6 + 16 * $sizes.Count
+    foreach ($z in $sizes) {
+        $b = if ($z -ge 256) { 0 } else { $z }
+        $bw.Write([byte]$b); $bw.Write([byte]$b); $bw.Write([byte]0); $bw.Write([byte]0)
+        $bw.Write([uint16]1); $bw.Write([uint16]32)
+        $bw.Write([uint32]$pngs[$z].Length); $bw.Write([uint32]$offset)
+        $offset += $pngs[$z].Length
+    }
+    foreach ($z in $sizes) { $bw.Write($pngs[$z]) }
+    $bw.Flush()
+    [IO.File]::WriteAllBytes((Join-Path $src 'app.ico'), $ms.ToArray())
+    Write-Host 'Icon written: src\app.ico, src\app.png'
+}
+
+if ($Icon -or -not (Test-Path (Join-Path $src 'app.ico'))) { New-AppIcon }
+
+$csc = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
+if (-not (Test-Path $csc)) { $csc = Join-Path $env:WINDIR 'Microsoft.NET\Framework\v4.0.30319\csc.exe' }
+$sma = [PSObject].Assembly.Location
+$out = Join-Path $root 'BoostDeck.exe'
+
+# the version number lives in one place: src\app.json
+$ver = (Get-Content (Join-Path $src 'app.json') -Raw | ConvertFrom-Json).version + '.0'
+$verFile = Join-Path $env:TEMP 'BoostDeck.Version.cs'
+'using System.Reflection;', "[assembly: AssemblyVersion(`"$ver`")]", "[assembly: AssemblyFileVersion(`"$ver`")]" |
+    Set-Content $verFile -Encoding ASCII
+
+# a running exe cannot be overwritten, but it can be renamed
+if (Test-Path $out) {
+    Remove-Item "$out.old" -Force -ErrorAction SilentlyContinue
+    try { Remove-Item $out -Force -ErrorAction Stop }
+    catch { Move-Item $out "$out.old" -Force; Write-Host 'BoostDeck.exe is running: close it and start it again to use the new build.' }
+}
+
+& $csc /nologo /target:winexe /platform:anycpu /optimize+ "/out:$out" "/win32icon:$src\app.ico" "/win32manifest:$src\app.manifest" `
+    "/reference:$sma" /reference:System.Windows.Forms.dll /reference:System.Core.dll `
+    "$src\Launcher.cs" "$src\Native.cs" $verFile
+if ($LASTEXITCODE -ne 0) { throw "csc failed ($LASTEXITCODE)" }
+Write-Host "Built: $out"

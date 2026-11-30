@@ -1,0 +1,11 @@
+{
+  "id": "cs2",
+  "name": "Counter-Strike 2",
+  "steam": 730,
+  "exe": ["game\\bin\\win64\\cs2.exe"],
+  "tweaks": ["fso", "priority", "gpu"],
+  "tips": [
+    { "tr": "Video › Gelişmiş: NVIDIA Reflex Düşük Gecikme'yi \"Açık + Takviye\" yap.", "en": "Video › Advanced: set NVIDIA Reflex Low Latency to \"Enabled + Boost\"." },
+    { "tr": "Dikey eşitlemeyi kapat; FPS sınırını oyun içinden koy.", "en": "Turn V-Sync off and cap FPS in game." }
+  ]
+}

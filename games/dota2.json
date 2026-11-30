@@ -1,0 +1,10 @@
+{
+  "id": "dota2",
+  "name": "Dota 2",
+  "steam": 570,
+  "exe": ["game\\bin\\win64\\dota2.exe"],
+  "tweaks": ["fso", "priority", "gpu"],
+  "tips": [
+    { "tr": "Video ayarlarında dikey eşitlemeyi kapat ve maksimum FPS'i monitörünün yenileme hızına göre seç.", "en": "In Video settings turn V-Sync off and set max FPS to match your monitor's refresh rate." }
+  ]
+}

@@ -1,0 +1,9 @@
+# build output: BoostDeck.exe is attached to GitHub Releases, not committed
+*.exe
+*.old
+dist/
+
+# runtime files
+*.log
+BoostDeck-report-*.txt
+docs/*.tmp.png

@@ -1,0 +1,12 @@
+{
+  "id": "apex-legends",
+  "name": "Apex Legends",
+  "steam": 1172470,
+  "exe": ["r5apex_dx12.exe", "r5apex.exe"],
+  "antiCheat": true,
+  "tweaks": ["fso", "gpu"],
+  "tips": [
+    { "tr": "Uyarlanabilir çözünürlük FPS hedefini 0 yap; doku akış bütçesini ekran kartı belleğine göre seç.", "en": "Set Adaptive Resolution FPS Target to 0 and pick a Texture Streaming Budget that fits your GPU memory." },
+    { "tr": "NVIDIA Reflex'i \"Açık + Takviye\" yap.", "en": "Set NVIDIA Reflex to \"Enabled + Boost\"." }
+  ]
+}
