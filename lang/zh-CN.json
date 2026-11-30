@@ -254,6 +254,8 @@
   "about.credits": "启发我们的开源项目",
   "about.noRepo": "尚未添加 GitHub 地址",
   "games.yours": "你的游戏",
+  "games.experimental": "实验性",
+  "games.experimental.hint": "游戏优化器为实验性功能：效果因游戏和硬件而异。如果出现问题，请使用“撤销”。",
   "games.all": "适用于所有游戏",
   "games.loading": "正在查找游戏…",
   "games.none": "未找到 Steam 或 Epic 游戏。",

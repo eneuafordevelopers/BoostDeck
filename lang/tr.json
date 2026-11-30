@@ -254,6 +254,8 @@
   "about.credits": "İlham veren açık kaynak projeler",
   "about.noRepo": "GitHub adresi henüz eklenmedi",
   "games.yours": "Oyunların",
+  "games.experimental": "Deneysel",
+  "games.experimental.hint": "Oyun optimizasyonu deneyseldir: sonuç oyuna ve donanıma göre değişir. Sorun olursa Geri Al düğmesini kullan.",
   "games.all": "Tüm oyunlar için",
   "games.loading": "Oyunlar aranıyor…",
   "games.none": "Steam veya Epic oyunu bulunamadı.",

@@ -254,6 +254,8 @@
   "about.credits": "Proyectos de código abierto que nos inspiraron",
   "about.noRepo": "Aún no se añadió la dirección de GitHub",
   "games.yours": "Tus juegos",
+  "games.experimental": "Experimental",
+  "games.experimental.hint": "El optimizador de juegos es experimental: los resultados varían según el juego y el hardware. Si algo va mal, usa Deshacer.",
   "games.all": "Para todos los juegos",
   "games.loading": "Buscando juegos…",
   "games.none": "No se encontraron juegos de Steam ni Epic.",

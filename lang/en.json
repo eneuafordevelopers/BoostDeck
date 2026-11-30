@@ -254,6 +254,8 @@
   "about.credits": "Open-source projects that inspired us",
   "about.noRepo": "GitHub address not added yet",
   "games.yours": "Your games",
+  "games.experimental": "Experimental",
+  "games.experimental.hint": "The game optimizer is experimental: results vary by game and hardware. If something goes wrong, use Undo.",
   "games.all": "For all games",
   "games.loading": "Looking for games…",
   "games.none": "No Steam or Epic games found.",

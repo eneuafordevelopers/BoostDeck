@@ -2,8 +2,9 @@
 .SYNOPSIS
   Builds BoostDeck.exe (and the app icon) with the C# compiler that ships with Windows.
   No SDK or download needed:  powershell -ExecutionPolicy Bypass -File build.ps1
+  -Release also writes the two release files to dist\: the zip and the single-file exe.
 #>
-param([switch]$Icon)
+param([switch]$Icon, [switch]$Release)
 $ErrorActionPreference = 'Stop'
 $root = $PSScriptRoot
 $src = Join-Path $root 'src'
@@ -89,3 +90,31 @@ if (Test-Path $out) {
     "$src\Launcher.cs" "$src\Native.cs" $verFile
 if ($LASTEXITCODE -ne 0) { throw "csc failed ($LASTEXITCODE)" }
 Write-Host "Built: $out"
+
+if ($Release) {
+    $name = (Get-Content (Join-Path $src 'app.json') -Raw | ConvertFrom-Json).version
+    $dist = Join-Path $root 'dist'
+    $work = Join-Path $env:TEMP ('BoostDeck-release-' + [guid]::NewGuid())
+    $stage = Join-Path $work 'BoostDeck'
+    New-Item -ItemType Directory -Force $dist, $stage | Out-Null
+    try {
+        foreach ($f in 'BoostDeck.exe', 'BoostDeck.ps1', 'BoostDeck.cmd', 'build.ps1', 'CHANGELOG.md', 'LICENSE', 'README.md', 'games', 'lang', 'src') {
+            Copy-Item (Join-Path $root $f) $stage -Recurse
+        }
+        $zip = Join-Path $dist "BoostDeck-v$name-win.zip"
+        Compress-Archive -Path $stage -DestinationPath $zip -Force
+        Write-Host "Release zip: $zip"
+
+        # single-file exe: the same files, embedded as a resource
+        $payload = Join-Path $work 'payload.zip'
+        Compress-Archive -Path (Join-Path $stage '*') -DestinationPath $payload
+        $single = Join-Path $dist "BoostDeck-v$name.exe"
+        & $csc /nologo /target:winexe /platform:anycpu /optimize+ "/out:$single" "/win32icon:$src\app.ico" "/win32manifest:$src\app.manifest" `
+            "/resource:$payload,payload.zip" /reference:System.Windows.Forms.dll /reference:System.Core.dll /reference:System.IO.Compression.dll `
+            "$src\Setup.cs" $verFile
+        if ($LASTEXITCODE -ne 0) { throw "csc failed ($LASTEXITCODE)" }
+        Write-Host "Release exe: $single"
+    } finally {
+        Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue
+    }
+}

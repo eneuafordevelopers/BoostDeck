@@ -326,6 +326,8 @@ function Update-Texts {
     (Get-El 'AdminBadge').Text = if ($IsAdmin) { T 'admin.yes' } else { T 'admin.no' }
     (Get-El 'BtnStar').ToolTip = if ($RepoUrl) { $RepoUrl } else { T 'about.noRepo' }
     [Windows.Automation.AutomationProperties]::SetName((Get-El 'BtnStar'), (T 'about.star'))
+    (Get-El 'ExperimentalBadge').ToolTip = T 'games.experimental.hint'
+    [Windows.Automation.AutomationProperties]::SetHelpText((Get-El 'ExperimentalBadge'), (T 'games.experimental.hint'))
 }
 
 # ------------------------------------------------------------ task rows (switch) for the settings pages
@@ -487,6 +489,7 @@ function Show-Page([string]$Name) {
     $Script:CurrentPage = $Name
     foreach ($p in $NavDef.Keys) { (Get-El "Page_$p").Visibility = if ($p -eq $Name) { 'Visible' } else { 'Collapsed' } }
     (Get-El 'PageTitle').Text = T "nav.$Name"
+    (Get-El 'ExperimentalBadge').Visibility = if ($Name -eq 'gaming') { 'Visible' } else { 'Collapsed' }
     $sub = Get-El 'PageSubtitle'
     $sub.Text = T "sub.$Name"
     $sub.Visibility = if ($sub.Text) { 'Visible' } else { 'Collapsed' }

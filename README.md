@@ -22,13 +22,16 @@ English · Türkçe · 简体中文 · Русский · Español · Português 
 
 ## Download
 
-1. Get **`BoostDeck-v1.0.0-win.zip`** from the [latest release](https://github.com/eneuafordevelopers/BoostDeck/releases/latest) and unzip it anywhere.
-2. Double-click **`BoostDeck.exe`** and accept the administrator prompt (without it, BoostDeck opens in preview mode).
+1. From the [latest release](https://github.com/eneuafordevelopers/BoostDeck/releases/latest), get one of:
+   * **`BoostDeck-v1.0.0.exe`**, a single file. It unpacks the app to `C:\Program Files\BoostDeck` and starts it
+     (delete that folder to remove the app).
+   * **`BoostDeck-v1.0.0-win.zip`**, portable. Unzip it anywhere and run **`BoostDeck.exe`** inside.
+2. Double-click it and accept the administrator prompt (without it, BoostDeck opens in preview mode).
 3. Pick your language on the first start. You can change it later in Settings.
 
 <img src="docs/welcome.png" width="520" alt="Language choice on the first start">
 
-`BoostDeck.exe` is not code-signed yet, so Windows SmartScreen may show "Windows protected your PC". Choose
+The exe files are not code-signed yet, so Windows SmartScreen may show "Windows protected your PC". Choose
 **More info → Run anyway**, or build the exe yourself from the source (see [Build](#build)).
 
 ## Home
@@ -108,6 +111,7 @@ no SDK needed:
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File build.ps1          # add -Icon to redraw the icon
+powershell -ExecutionPolicy Bypass -File build.ps1 -Release # also writes the release zip and exe to dist\
 ```
 
 Without the exe, `BoostDeck.cmd` runs the same app through PowerShell. Command line:
@@ -128,6 +132,7 @@ BoostDeck.ps1               UI (WPF) and command line
 src/BoostDeck.Core.psm1     tasks: Detect / Apply, backup and undo, boost, games, deep clean, report
 src/Native.cs               memory lists, recycle bin, title bar, fast folder scans
 src/Launcher.cs             PowerShell host, elevation, single instance
+src/Setup.cs                single-file release exe (unpacks the app and starts it)
 src/MainWindow.xaml         layout and styles
 src/app.json                version number and repository address
 lang/*.json                 translations (add a file to add a language)

@@ -2,6 +2,8 @@
 
 ## 1.0.0 — first public release
 
+* The game optimizer is marked as experimental (potion badge on the Gaming page, all six languages).
+* Two downloads: a single-file exe that unpacks to Program Files, and a portable zip.
 * Home: one-click RAM boost with background app list, GPU memory free (graphics driver restart),
   cleanup checklist with sizes, Deep Clean (large apps, Windows space, game compression, duplicates, large files).
 * Games: Steam and Epic games found automatically; per-game Optimize / Undo (fullscreen optimizations,
