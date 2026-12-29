@@ -1,6 +1,6 @@
 **Sürüm 1.0**
 
-1. **Taraflar.** BoostDeck, ENEUA TEKNOLOJİ YAZILIM VE TİCARET LİMİTED ŞİRKETİ ("Eneua") tarafından sunulur. İletişim: support@eneua.com.
+1. **Taraflar.** BoostDeck, Eneua Technologies ("Eneua") tarafından sunulur. İletişim: support@eneua.com.
 2. **Ne yapar.** BoostDeck, onayınla Windows ayarlarını, kayıt defterini, hizmetleri ve zamanlanmış görevleri değiştirir. Seçtiğin geçici dosyaları siler, arka plan uygulamalarını kapatır ve oyun ayarlarını düzenler. Haftalık temizlik ve otomatik hızlandırma, açtığında kendiliğinden çalışır.
 3. **Geri alınamayan işlemler.** Silinen dosyalar, kaldırılan uygulamalar ve silinen eski Windows güncellemeleri geri gelmez. Windows ve oyun sıkıştırması BoostDeck'ten geri alınamaz. Önemli dosyalarının yedeğini al.
 4. **Deneysel özellikler.** Oyun optimizasyonu deneyseldir. Sonuç oyuna ve donanıma göre değişir.

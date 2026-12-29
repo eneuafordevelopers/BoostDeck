@@ -31,7 +31,7 @@
 * Terms of use: shown on the first start (and after a new terms version), accepted with I Accept; the accepted
   version and time are saved in the settings. They can be read again in Settings > About.
 * New icon: the lightning bolt is our own drawing.
-* The publisher shown by Windows is the company's registered name.
+* The publisher shown by Windows is Eneua Technologies.
 * GPU Optimizer groundwork: GPU detection by PCI vendor id (NVIDIA, AMD, Intel) with real VRAM size and the
   vendor's driver version, and a feature catalog that offers only the features for the GPUs found.
 
