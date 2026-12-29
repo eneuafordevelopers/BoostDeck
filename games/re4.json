@@ -1,0 +1,11 @@
+{
+  "id": "re4",
+  "name": "Resident Evil 4",
+  "steam": 2050650,
+  "exe": ["re4.exe"],
+  "tweaks": ["fso", "priority", "gpu"],
+  "tips": [
+    { "tr": "Grafik menüsündeki VRAM çubuğu ekran kartı belleğini aşmasın; aşarsa oyun çökebilir.", "en": "Keep the VRAM bar in the graphics menu below your GPU memory, or the game may crash." },
+    { "tr": "Işın izlemeyi kapat ve doku kalitesini düşür; en büyük FPS kazancı bunlardan gelir.", "en": "Turn ray tracing off and lower texture quality; these give the biggest FPS gain." }
+  ]
+}

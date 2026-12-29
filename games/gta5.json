@@ -1,0 +1,12 @@
+{
+  "id": "gta5",
+  "name": "Grand Theft Auto V",
+  "steam": [3240220, 271590],
+  "exe": ["GTA5_Enhanced.exe", "GTA5.exe"],
+  "antiCheat": true,
+  "tweaks": ["fso", "gpu"],
+  "tips": [
+    { "tr": "Grafik menüsündeki video belleği çubuğu ekran kartı belleğini aşmasın.", "en": "Keep the video memory bar in the Graphics menu below your GPU memory." },
+    { "tr": "Uzak gölgeler ve yüksek çözünürlüklü gölgeler en çok FPS'i yer; önce bunları kapat.", "en": "Long shadows and high-resolution shadows cost the most FPS; turn these off first." }
+  ]
+}

@@ -1,0 +1,11 @@
+{
+  "id": "pubg",
+  "name": "PUBG: Battlegrounds",
+  "steam": 578080,
+  "exe": ["TslGame\\Binaries\\Win64\\TslGame.exe"],
+  "antiCheat": true,
+  "tweaks": ["fso", "gpu"],
+  "tips": [
+    { "tr": "Ekran ölçeğini 100'de tut; gölge ve son işlemeyi düşük yapmak en çok FPS kazandırır.", "en": "Keep screen scale at 100; lowering shadows and post-processing gains the most FPS." }
+  ]
+}

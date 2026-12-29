@@ -1,0 +1,11 @@
+{
+  "id": "forza-horizon-4",
+  "name": "Forza Horizon 4",
+  "steam": 1293830,
+  "exe": ["ForzaHorizon4.exe"],
+  "tweaks": ["fso", "priority", "gpu"],
+  "tips": [
+    { "tr": "Grafik › Dinamik Optimizasyon'u kapatıp ayarları kendin seç; ani kalite düşüşleri olmaz.", "en": "Video › turn Dynamic Optimization off and pick settings yourself to avoid sudden quality drops." },
+    { "tr": "4 GB ekran kartında doku kalitesini Yüksek'te tut, Ultra'ya çıkarma.", "en": "On a 4 GB GPU keep texture quality at High, not Ultra." }
+  ]
+}

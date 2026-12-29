@@ -1,0 +1,12 @@
+{
+  "_help": "Copy this file to <game-id>.json to add a game. Files starting with _ are ignored. See README > Adding a game.",
+  "id": "my-game",
+  "name": "Display name",
+  "steam": 0,
+  "epic": "",
+  "exe": ["Binaries\\Win64\\MyGame-Win64-Shipping.exe", "MyGame.exe"],
+  "tweaks": ["fso", "priority", "gpu"],
+  "tips": [
+    { "tr": "Oyun içi ayar önerisi (kısa, tek satır).", "en": "In-game setting tip (short, one line)." }
+  ]
+}

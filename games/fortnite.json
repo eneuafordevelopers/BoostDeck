@@ -1,0 +1,12 @@
+{
+  "id": "fortnite",
+  "name": "Fortnite",
+  "epic": "Fortnite",
+  "exe": ["FortniteGame\\Binaries\\Win64\\FortniteClient-Win64-Shipping.exe"],
+  "antiCheat": true,
+  "tweaks": ["fso", "gpu"],
+  "tips": [
+    { "tr": "Grafik › İşleme Modu'nu \"Performans\" yap; zayıf donanımda FPS'i en çok bu artırır.", "en": "Set Graphics › Rendering Mode to \"Performance\"; on modest hardware it gives the biggest FPS boost." },
+    { "tr": "NVIDIA Reflex'i \"Açık + Takviye\" yap.", "en": "Set NVIDIA Reflex to \"On + Boost\"." }
+  ]
+}

@@ -1,0 +1,10 @@
+{
+  "id": "car-mechanic-simulator-2018",
+  "name": "Car Mechanic Simulator 2018",
+  "steam": 645630,
+  "exe": ["cms2018.exe"],
+  "tweaks": ["fso", "priority", "gpu"],
+  "tips": [
+    { "tr": "Garajda FPS düşerse gölge kalitesini bir kademe düşür; en çok yükü gölgeler getirir.", "en": "If FPS drops in the garage, lower shadow quality one step; shadows cost the most." }
+  ]
+}
