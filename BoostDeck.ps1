@@ -520,7 +520,8 @@ function Update-Lists {
 }
 
 function Get-SelectedTodo([string]$Group) {
-    @($Tasks.Values | Where-Object { $_.Def.Group -eq $Group -and $_.Selected -and $_.State -eq 'todo' -and $_.Def.Id -ne 'schedule_weekly' })
+    # The comma keeps it a list: PowerShell unwraps a one-item list, .Count was then wrong and a single choice did nothing.
+    return , @($Tasks.Values | Where-Object { $_.Def.Group -eq $Group -and $_.Selected -and $_.State -eq 'todo' -and $_.Def.Id -ne 'schedule_weekly' })
 }
 
 function Update-Summary {
@@ -749,8 +750,11 @@ function Start-Apply([string]$Group) {
                     $ok++; if ($r.Restart) { $restart = $true }
                     Set-ScanResult $id $o.After[$id]
                     $freed += [math]::Max(0.0, [double]($before - $Tasks[$id].Bytes))
-                    if ($Tasks[$id].State -eq 'todo') { $Tasks[$id].State = 'applied' }
-                    if ($Tasks[$id].Def.Group -ne 'clean') { $Tasks[$id].Info = $r.Info }
+                    if ($id -eq 'bloat_apps' -and $Tasks[$id].State -eq 'todo') { $Tasks[$id].State = 'failed' }   # Info: the apps still there
+                    else {
+                        if ($Tasks[$id].State -eq 'todo') { $Tasks[$id].State = 'applied' }
+                        if ($Tasks[$id].Def.Group -ne 'clean') { $Tasks[$id].Info = $r.Info }
+                    }
                 } else {
                     $Tasks[$id].State = if ($r.Info -eq 'admin') { 'needsAdmin' } else { 'failed' }
                     $Tasks[$id].Info = if ($r.Info -eq 'admin') { '' } else { $r.Info }

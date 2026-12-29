@@ -24,6 +24,8 @@
 * Removing apps (Xbox Game Bar, preinstalled apps) is no longer ticked by default, because it deletes their data.
 * Administrator rights are used only for a copy installed in Program Files, for the app and for its scheduled tasks.
   A copy in a folder the user can write to stays in preview mode.
+* Clean and Apply now work when only one item is selected; before, the button stayed off.
+* Preinstalled apps that Windows refuses to remove are shown as failed instead of done.
 * Check boxes and switches changed with Narrator or another assistive tool now count; before, the app kept the old choice.
 * The restore point frequency setting is put back even when creating the restore point fails.
 * Terms of use: shown on the first start (and after a new terms version), accepted with I Accept; the accepted

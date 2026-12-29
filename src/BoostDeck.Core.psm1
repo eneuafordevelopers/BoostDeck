@@ -1064,11 +1064,13 @@ Register-PBTask @{
         @{ State = 'todo'; Info = (($b | ForEach-Object { ($_.Name -split '\.')[-1] } | Select-Object -Unique -First 6) -join ', ') + $(if ($b.Count -gt 6) { " +$($b.Count - 6)" } else { '' }) }
     }
     Apply = {
-        $n = 0
+        $n = 0; $left = @()
         foreach ($p in Get-PBBloat) {
-            try { Remove-AppxPackage -Package $p.PackageFullName -ErrorAction Stop; $n++
-                  Add-PBBackup @{ type = 'appx'; target = $p.Name; name = 'removed'; task = 'bloat_apps' } } catch { }
+            try { Remove-AppxPackage -Package $p.PackageFullName -ErrorAction Stop; $n++ }
+            catch { $left += ($p.Name -split '\.')[-1]; Write-PBLog "App not removed: $($p.Name) ($($_.Exception.Message))"; continue }
+            try { Add-PBBackup @{ type = 'appx'; target = $p.Name; name = 'removed'; task = 'bloat_apps' } } catch { Write-PBLog "Backup note failed: $($p.Name)" }
         }
+        if ($left -and -not $n) { throw ($left -join ', ') }      # nothing was removed: say so instead of "done"
         "$n"
     }
 }

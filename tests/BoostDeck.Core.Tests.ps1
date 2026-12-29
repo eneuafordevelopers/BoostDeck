@@ -67,6 +67,25 @@ Describe 'Scheduled tasks and administrator rights' {
     }
 }
 
+Describe 'Selection' {
+    It 'counts one, two and no selected tasks' {
+        $ast = [Management.Automation.Language.Parser]::ParseFile((Join-Path (Split-Path $src -Parent) 'BoostDeck.ps1'), [ref]$null, [ref]$null)
+        $fn = $ast.Find({ param($a) $a -is [Management.Automation.Language.FunctionDefinitionAst] -and $a.Name -eq 'Get-SelectedTodo' }, $true)
+        . ([scriptblock]::Create($fn.Extent.Text))
+        $new = { param($id, $on) [pscustomobject]@{ Def = @{ Id = $id; Group = 'clean' }; State = 'todo'; Count = 0; Selected = $on } }
+        $Tasks = @{ a = (& $new 'a' $true); b = (& $new 'b' $false) }
+        $sel = Get-SelectedTodo 'clean'
+        $sel.Count | Should Be 1
+        @($sel | ForEach-Object { $_.Def.Id }) -join ',' | Should Be 'a'
+        $Tasks.b.Selected = $true
+        (Get-SelectedTodo 'clean').Count | Should Be 2
+        $Tasks.a.Selected = $false; $Tasks.b.Selected = $false
+        $sel = Get-SelectedTodo 'clean'
+        $sel.Count | Should Be 0
+        [bool]$sel | Should Be $false
+    }
+}
+
 Describe 'Check boxes' {
     It 'follow every change, not only mouse clicks (Narrator toggles without a click)' {
         $ui = [IO.File]::ReadAllText((Join-Path $src '..\BoostDeck.ps1'))
