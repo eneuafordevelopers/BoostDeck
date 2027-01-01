@@ -19,7 +19,7 @@ if (-not (Test-Path $script:DataDir) -and (Test-Path $script:LegacyDataDir)) {
 }
 
 # native helpers: already loaded when running inside BoostDeck.exe
-if (-not ('BoostDeck.Native' -as [type])) { Add-Type -Path (Join-Path $PSScriptRoot 'Native.cs') }
+if (-not ('BoostDeck.Native' -as [type])) { Add-Type -Path (Join-Path $PSScriptRoot 'Native.cs'), (Join-Path $PSScriptRoot 'Search.cs') }
 Import-Module (Join-Path $PSScriptRoot 'BoostDeck.Backup.psm1') -DisableNameChecking   # backup store, registry and service helpers
 
 # ---------------------------------------------------------------- helpers
@@ -43,6 +43,13 @@ function Write-PBLog([string]$Message) {
         } catch { }
     }
     Write-Verbose $line
+}
+
+function Get-PBNewYear([datetime]$Date) {
+    # the New Year theme: December 20 to January 7. @{ Year = <the new year>; Arrived = <it has begun> }, or $null
+    if ($Date.Month -eq 12 -and $Date.Day -ge 20) { return @{ Year = $Date.Year + 1; Arrived = $false } }
+    if ($Date.Month -eq 1 -and $Date.Day -le 7) { return @{ Year = $Date.Year; Arrived = $true } }
+    return $null
 }
 
 function Format-PBSize([double]$Bytes) {
@@ -1563,7 +1570,7 @@ function Get-PBReport {
     return $r
 }
 
-Export-ModuleMember -Function Test-PBOsValues, Get-PBOsSupport, Test-PBAdmin, Write-PBLog, Get-PBTaskList, Invoke-PBDetect, Invoke-PBApply, Invoke-PBRevert,
+Export-ModuleMember -Function Test-PBOsValues, Get-PBOsSupport, Get-PBNewYear, Test-PBAdmin, Write-PBLog, Get-PBTaskList, Invoke-PBDetect, Invoke-PBApply, Invoke-PBRevert,
     New-PBRestorePoint, Get-PBSystemInfo, Get-PBReport, Get-PBBackup, Format-PBSize, Get-PBGpus, Get-PBMemory,
     Get-PBBackgroundApps, Invoke-PBBoost, Invoke-PBGpuReset, Get-PBDeepScan, Invoke-PBDeepAction, Get-PBAutostart, Set-PBAutostart,
     Get-PBSchedule, Set-PBSchedule, Remove-PBSchedule, Update-PBLegacyTasks,

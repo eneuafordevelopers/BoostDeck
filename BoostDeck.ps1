@@ -12,6 +12,7 @@
     -Lang <code>     tr, en, zh-CN, ru, es, pt-BR
     -Theme <name>    system (default), dark, light
     -Screenshot <png> -Page <name> [-Deep] [-Full]   render the window to an image and exit (docs / tests)
+    -Today <date>    pretend it is this date (New Year theme, tests and screenshots)
     -Uninstall [-RevertChanges]   clean up before uninstall.exe deletes the folder (used by uninstall.exe)
 #>
 [CmdletBinding()]
@@ -28,6 +29,7 @@ param(
     [string]$Page = 'home',
     [switch]$Deep,
     [switch]$Full,
+    [string]$Today,
     [double]$TextScale = 0      # tests and screenshots: pretend Windows' Text size is this (1.0 - 2.25)
 )
 
@@ -35,6 +37,12 @@ $ErrorActionPreference = 'Stop'
 $Root = $PSScriptRoot
 $CoreModule = Join-Path $Root 'src\BoostDeck.Core.psm1'
 Import-Module $CoreModule -Force -DisableNameChecking
+$UpdateModule = Join-Path $Root 'src\BoostDeck.Update.psm1'
+Import-Module $UpdateModule -Force -DisableNameChecking
+# the loading window of BoostDeck.exe fills its bar with the steps done so far
+$HasSplash = [bool]('BoostDeck.Splash' -as [type])
+function Step-Splash([double]$Done) { if ($HasSplash) { [BoostDeck.Splash]::Progress($Done) } }
+Step-Splash 0.4
 
 # Windows 10 / 11 only (not Server, not older Windows, not Wine). Uninstall still works anywhere.
 $OsProblem = if ($Uninstall) { $null } else { Get-PBOsSupport }
@@ -111,7 +119,7 @@ $LegacySettings = Join-Path $env:APPDATA 'PCBakim\settings.json'   # the app was
 if (-not (Test-Path $SettingsFile) -and (Test-Path $LegacySettings)) {
     try { New-Item -ItemType Directory -Force $SettingsDir | Out-Null; Copy-Item $LegacySettings $SettingsFile -ErrorAction Stop } catch { }
 }
-$Settings = @{ lang = $null; themeMode = 'system'; autoBoost = $false; gameBoost = $false; trayHintShown = $false; weeklyDay = 0; weeklyTime = '13:00' }
+$Settings = @{ lang = $null; themeMode = 'system'; autoBoost = $false; gameBoost = $false; trayHintShown = $false; autoUpdate = $true; season = $true; lastUpdateCheck = ''; updateKnown = ''; updatingTo = ''; updateFailed = ''; weeklyDay = 0; weeklyTime = '13:00' }
 try { $j = Get-Content $SettingsFile -Raw -Encoding UTF8 | ConvertFrom-Json; foreach ($p in $j.PSObject.Properties) { $Settings[$p.Name] = $p.Value } } catch { }
 function Save-Settings {
     try {
@@ -170,6 +178,7 @@ Add-Type -AssemblyName PresentationFramework, PresentationCore, WindowsBase, Sys
 [xml]$xaml = Get-Content (Join-Path $Root 'src\MainWindow.xaml') -Raw
 $Window = [Windows.Markup.XamlReader]::Load((New-Object System.Xml.XmlNodeReader $xaml))
 function Get-El([string]$Name) { $Window.FindName($Name) }
+Step-Splash 0.62
 
 $IconFile = Join-Path $Root 'src\app.ico'
 $IconPng = Join-Path $Root 'src\app.png'
@@ -200,16 +209,16 @@ if ($TextScale -gt 1.0) {
 $Palettes = @{
     dark = @{
         Bg = '#141518'; Sidebar = '#1A1B1F'; Card = '#202126'; CardBorder = '#2C2D33'; ButtonBg = '#2A2B31'; Text = '#F2F2F5'; Text2 = '#A3A4AD'
-        Separator = '#2C2D33'; Accent = '#4DA3FF'; AccentFill = '#0A6CDB'; SwitchOff = '#4A4B52'; CheckBorder = '#6E6F78'; NavHover = '#25262B'
+        Separator = '#2C2D33'; Snow = '#FFFFFF'; Accent = '#4DA3FF'; AccentFill = '#0A6CDB'; SwitchOff = '#4A4B52'; CheckBorder = '#6E6F78'; NavHover = '#25262B'
         NavSelected = '#2E3036'; PillBg = '#2C2D33'; Track = '#2E3036'; Todo = '#4DA3FF'; Done = '#4CD97B'; Warn = '#FFB340'; Crit = '#FF6B61'; Na = '#A3A4AD'
-        Tint_home = '#4DA3FF'; Tint_memory = '#8E8CFF'; Tint_clean = '#3FD1BE'; Tint_performance = '#FFAD33'; Tint_gaming = '#C987F5'
+        Tint_home = '#4DA3FF'; Tint_memory = '#8E8CFF'; Tint_search = '#E3C04A'; Tint_clean = '#3FD1BE'; Tint_performance = '#FFAD33'; Tint_gaming = '#C987F5'
         Tint_gpu = '#5AC8FA'; Tint_debloat = '#FF7A93'; Tint_report = '#B4B5BD'; Tint_settings = '#B4B5BD'
     }
     light = @{
         Bg = '#F3F4F6'; Sidebar = '#EAEBEE'; Card = '#FFFFFF'; CardBorder = '#E2E3E8'; ButtonBg = '#FFFFFF'; Text = '#1B1C1F'; Text2 = '#5F6068'
-        Separator = '#E6E7EB'; Accent = '#0A66D0'; AccentFill = '#0A66D0'; SwitchOff = '#D4D5DA'; CheckBorder = '#8E8F97'; NavHover = '#E1E2E6'
+        Separator = '#E6E7EB'; Snow = '#7FA6DC'; Accent = '#0A66D0'; AccentFill = '#0A66D0'; SwitchOff = '#D4D5DA'; CheckBorder = '#8E8F97'; NavHover = '#E1E2E6'
         NavSelected = '#D9DAE0'; PillBg = '#EFF0F3'; Track = '#E6E7EB'; Todo = '#0A66D0'; Done = '#1E7B34'; Warn = '#A85200'; Crit = '#C4281C'; Na = '#5F6068'
-        Tint_home = '#0A66D0'; Tint_memory = '#5856D6'; Tint_clean = '#0F8A7E'; Tint_performance = '#C45E00'; Tint_gaming = '#9638C8'
+        Tint_home = '#0A66D0'; Tint_memory = '#5856D6'; Tint_search = '#806000'; Tint_clean = '#0F8A7E'; Tint_performance = '#C45E00'; Tint_gaming = '#9638C8'
         Tint_gpu = '#0A7FBF'; Tint_debloat = '#D6264B'; Tint_report = '#5F6068'; Tint_settings = '#5F6068'
     }
 }
@@ -327,7 +336,7 @@ function Get-FileIcon([string]$Path) {
 
 # ------------------------------------------------------------ navigation
 
-$NavDef = [ordered]@{ home = 'E80F'; performance = 'EC4A'; gaming = 'E7FC'; gpu = 'E7F4'; debloat = 'F133'; report = 'E9D9'; settings = 'E713' }
+$NavDef = [ordered]@{ home = 'E80F'; search = 'E721'; performance = 'EC4A'; gaming = 'E7FC'; gpu = 'E7F4'; debloat = 'F133'; report = 'E9D9'; settings = 'E713' }
 $TaskPages = 'performance', 'gaming', 'gpu', 'debloat'
 $Badges = @{}
 $nav = Get-El 'Nav'
@@ -400,6 +409,13 @@ function Update-Texts {
     [Windows.Automation.AutomationProperties]::SetName((Get-El 'BtnStar'), (T 'about.star'))
     (Get-El 'ExperimentalBadge').ToolTip = T 'games.experimental.hint'
     [Windows.Automation.AutomationProperties]::SetHelpText((Get-El 'ExperimentalBadge'), (T 'games.experimental.hint'))
+    $Window.Resources['SearchShowText'] = T 'search.show'
+    [Windows.Automation.AutomationProperties]::SetName((Get-El 'SearchBox'), (T 'search.hint'))
+    [Windows.Automation.AutomationProperties]::SetName((Get-El 'SearchList'), (T 'nav.search'))
+    [Windows.Automation.AutomationProperties]::SetName((Get-El 'BtnIndex'), (T 'search.refresh'))
+    Update-SearchInfo
+    Update-UpdateBar
+    Update-Season
 }
 
 # ------------------------------------------------------------ task rows (switch) for the settings pages
@@ -549,13 +565,26 @@ function Update-Summary {
     }
 }
 
-function Set-Status([string]$Text, [string]$Glyph = (G 0xE946), [bool]$Progress = $false, [string]$Brush = 'Accent') {
+# A bar that fills. -1: how much is left is not known, so the bar only shows that work is going on.
+function Set-Progress($Bar, [double]$Percent) {
+    if ($Percent -lt 0) { $Bar.BeginAnimation([Windows.Controls.ProgressBar]::ValueProperty, $null); $Bar.Value = 0; $Bar.IsIndeterminate = $true; return }
+    $Bar.IsIndeterminate = $false
+    if ($Percent -lt $Bar.Value -or -not [Windows.SystemParameters]::ClientAreaAnimation) {
+        $Bar.BeginAnimation([Windows.Controls.ProgressBar]::ValueProperty, $null); $Bar.Value = $Percent; return
+    }
+    $a = New-Object Windows.Media.Animation.DoubleAnimation $Percent, ([Windows.Duration][TimeSpan]::FromMilliseconds(250))
+    $Bar.BeginAnimation([Windows.Controls.ProgressBar]::ValueProperty, $a)
+}
+
+function Set-Status([string]$Text, [string]$Glyph = (G 0xE946), [bool]$Progress = $false, [string]$Brush = 'Accent', [double]$Percent = -1) {
     $bar = Get-El 'StatusBar'
     if (-not $Text) { $bar.Visibility = 'Collapsed'; return }
     $bar.Visibility = 'Visible'
     (Get-El 'StatusText').Text = $Text
     $icon = Get-El 'StatusIcon'; $icon.Text = $Glyph; Set-Res $icon $FgProp $Brush
-    (Get-El 'StatusProgress').Visibility = if ($Progress) { 'Visible' } else { 'Collapsed' }
+    $pb = Get-El 'StatusProgress'
+    if ($Progress) { Set-Progress $pb $Percent } else { $pb.IsIndeterminate = $false }
+    $pb.Visibility = if ($Progress) { 'Visible' } else { 'Collapsed' }
 }
 
 # Page change: the new page and its title fade in over 180 ms while rising 8 px, eased out.
@@ -595,8 +624,10 @@ function Show-Page([string]$Name) {
     if ($Name -eq 'report' -and -not $Script:ReportLoaded) { Start-Report }
     if ($Name -eq 'settings') { Update-SettingsPage }
     if ($Name -eq 'gpu') { Update-GpuCards }
+    if ($Name -eq 'search') { Open-Search }
     Update-Summary
     (Get-El 'Scroller').ScrollToTop()
+    if ($Script:NewYear) { Update-SnowMotion }
     if ($changed) { Start-PageMotion @((Get-El "Page_$Name"), (Get-El 'PageTitle').Parent, $sub) }
 }
 
@@ -660,7 +691,7 @@ function Start-Scan {
     foreach ($t in $Tasks.Values) { if ($t.State -notin 'applied') { $t.State = 'unknown' } }
     Update-Lists
     $Script:ScanStatus = T 'scan.starting'
-    Set-Status $Script:ScanStatus (G 0xE721) $true
+    Set-Status $Script:ScanStatus (G 0xE721) $true 'Accent' 0
     Start-Background $DetectWork @() {
         param($out, $sync)
         $res = Get-First $out
@@ -673,7 +704,7 @@ function Start-Scan {
         param($sync)
         if (-not $sync.Current -or (Get-El 'StatusText').Text -ne $Script:ScanStatus) { return }   # another message took the line
         $Script:ScanStatus = TF 'scan.progress' @((T "task.$($sync.Current).title"), $sync.Index, $sync.Total)
-        Set-Status $Script:ScanStatus (G 0xE721) $true
+        Set-Status $Script:ScanStatus (G 0xE721) $true 'Accent' (100.0 * $sync.Index / [Math]::Max(1, $sync.Total))
     }
 }
 
@@ -682,7 +713,8 @@ $ApplyWork = {
     Import-Module $mod -DisableNameChecking
     $sync.RestorePoint = if ($restore -and (Test-PBAdmin)) { New-PBRestorePoint } else { $null }
     $res = @{}
-    foreach ($id in $ids) { $sync.Current = $id; $res[$id] = Invoke-PBApply $id }
+    $n = 0
+    foreach ($id in $ids) { $sync.Percent = 100.0 * $n++ / @($ids).Count; $sync.Current = $id; $res[$id] = Invoke-PBApply $id }
     $sync.Current = $null
     $after = @{}
     foreach ($id in $ids) { $after[$id] = Invoke-PBDetect $id }
@@ -771,7 +803,7 @@ function Start-Apply([string]$Group) {
         Update-Lists
     } {
         param($sync)
-        if ($sync.Current) { Set-Status (TF 'apply.running' @((T "task.$($sync.Current).title"))) (G 0xE895) $true }
+        if ($sync.Current) { Set-Status (TF 'apply.running' @((T "task.$($sync.Current).title"))) (G 0xE895) $true 'Accent' $sync.Percent }
     } $Group
 }
 
@@ -809,6 +841,84 @@ function Start-RingAnimation([double]$From, [double]$To) {
     $Script:RingTimer.Start()
 }
 
+# ------------------------------------------------------------ freeing memory: an icon full of liquid that drains
+
+# A shape filled with liquid (a rounded tile, or $Shape); the surface moves while work is going on. It is drawn by WPF itself: a web view for
+# a 3D library would need more memory than this app frees on many PCs. Not shown with Windows' animation effects off.
+function New-Tank([string]$HostName, [double]$Size, [string]$Top, [string]$Bottom, $Mark, [double]$Height = $Size, $Shape) {
+    $box = Get-El $HostName
+    $box.Children.Clear()
+    if (-not $Shape) { $Shape = New-Object Windows.Media.RectangleGeometry (New-Object Windows.Rect 0, 0, $Size, $Height), ($Size * 0.23), ($Size * 0.23) }
+    $inside = New-Object Windows.Controls.Grid; $inside.Clip = $Shape
+    $back = New-Object Windows.Shapes.Rectangle; $back.Fill = New-Brush '#2B2F45'
+    [void]$inside.Children.Add($back)
+    $liquid = New-Object Windows.Shapes.Rectangle
+    $liquid.Fill = New-Object Windows.Media.LinearGradientBrush ([Windows.Media.ColorConverter]::ConvertFromString($Top)), ([Windows.Media.ColorConverter]::ConvertFromString($Bottom)), 45
+    # two waves side by side; moving them by one wave looks endless
+    $s = $Size; $a = $Height * 0.07
+    $wave = [Windows.Media.Geometry]::Parse([string]::Format($Inv, 'M 0,0 Q {0},{1} {2},0 T {3},0 T {4},0 T {5},0 L {5},{6} L 0,{6} Z', ($s / 4), (-$a), ($s / 2), $s, (1.5 * $s), (2 * $s), (1.3 * $Height))).Clone()
+    $move = New-Object Windows.Media.TranslateTransform (-$s), (-$a)
+    $wave.Transform = $move
+    $liquid.Clip = $wave
+    [void]$inside.Children.Add($liquid)
+    [void]$box.Children.Add($inside)
+    [void]$box.Children.Add($Mark)
+    return @{ Box = $box; Move = $move; Size = $s; Height = $Height; Wave = $a }
+}
+function Set-TankLevel($Tank, [double]$Level, [int]$Ms, [scriptblock]$Done) {
+    # 1 full, 0 empty; $Ms 0 sets it at once
+    $y = -$Tank.Wave + (1 - $Level) * ($Tank.Height + 2 * $Tank.Wave)
+    $prop = [Windows.Media.TranslateTransform]::YProperty
+    if ($Ms -le 0) { $Tank.Move.BeginAnimation($prop, $null); $Tank.Move.Y = $y; return }
+    $an = New-Object Windows.Media.Animation.DoubleAnimation $y, ([Windows.Duration][TimeSpan]::FromMilliseconds($Ms))
+    $an.EasingFunction = New-Object Windows.Media.Animation.QuadraticEase -Property @{ EasingMode = 'EaseOut' }
+    if ($Done) { $an.Add_Completed($Done) }
+    $Tank.Move.BeginAnimation($prop, $an)
+}
+function Show-Tank($Tank) {
+    Set-TankLevel $Tank 1 0
+    $flow = New-Object Windows.Media.Animation.DoubleAnimation (-$Tank.Size), 0.0, ([Windows.Duration][TimeSpan]::FromMilliseconds(1400))
+    $flow.RepeatBehavior = [Windows.Media.Animation.RepeatBehavior]::Forever
+    $Tank.Move.BeginAnimation([Windows.Media.TranslateTransform]::XProperty, $flow)
+    $Tank.Box.Visibility = 'Visible'
+    $Tank.Box.BeginAnimation([Windows.UIElement]::OpacityProperty, (New-Object Windows.Media.Animation.DoubleAnimation 0.0, 1.0, ([Windows.Duration][TimeSpan]::FromMilliseconds(160))))
+}
+function Hide-Tank($Tank) {
+    $Tank.Move.BeginAnimation([Windows.Media.TranslateTransform]::XProperty, $null)
+    $Tank.Box.Visibility = 'Collapsed'
+}
+function Test-Motion { return [Windows.SystemParameters]::ClientAreaAnimation -and $Window.IsVisible -and $Script:CurrentPage -eq 'home' }
+
+# a memory module: the body and its contacts hold the liquid, the outline and the chips are drawn over it (116 x 62)
+$RamBody = 'M 7,1.5 H 109 A 5.5,5.5 0 0 1 114.5,7 V 47 H 1.5 V 7 A 5.5,5.5 0 0 1 7,1.5 Z'
+$RamContacts = (6, 17, 28, 39, 61, 72, 83, 94, 105 | ForEach-Object { "M $_,47 h 7 v 13 h -7 Z" }) -join ' '
+function New-RamMark {
+    $g = New-Object Windows.Controls.Grid; $g.IsHitTestVisible = $false
+    $outline = New-Object Windows.Shapes.Path
+    $outline.Data = [Windows.Media.Geometry]::Parse("$RamBody $RamContacts")
+    $outline.StrokeThickness = 2.5; $outline.StrokeLineJoin = 'Round'
+    Set-Res $outline ([Windows.Shapes.Shape]::StrokeProperty) 'Tint_memory'
+    $chips = New-Object Windows.Shapes.Path
+    $chips.Data = [Windows.Media.Geometry]::Parse(((13, 37, 61, 85 | ForEach-Object { "M $_,12 h 18 v 24 h -18 Z" }) -join ' '))
+    $chips.Stroke = [Windows.Media.Brushes]::White; $chips.StrokeThickness = 2.5; $chips.StrokeLineJoin = 'Round'
+    [void]$g.Children.Add($chips); [void]$g.Children.Add($outline)
+    return $g
+}
+
+$Script:RamTank = $null
+function Show-RamTank {
+    if (-not (Test-Motion)) { return }
+    if (-not $Script:RamTank) { $Script:RamTank = New-Tank 'BoostScene' 116 '#8A7BFF' '#4F46E5' (New-RamMark) 62 ([Windows.Media.Geometry]::Parse("F1 $RamBody $RamContacts")) }
+    (Get-El 'RingCenter').Visibility = 'Hidden'
+    Show-Tank $Script:RamTank
+    Set-TankLevel $Script:RamTank 0.3 5000 $null          # slower and slower while the work goes on
+}
+function Close-RamTank([bool]$Drained) {
+    $close = { Hide-Tank $Script:RamTank; (Get-El 'RingCenter').Visibility = 'Visible' }
+    if (-not $Script:RamTank -or (Get-El 'BoostScene').Visibility -ne 'Visible') { return }
+    if ($Drained) { Set-TankLevel $Script:RamTank 0 900 $close } else { & $close }
+}
+
 $Script:VramCounters = $null
 function Get-VramUsed {
     try {
@@ -829,9 +939,11 @@ function Update-Live {
     $gpu = $Script:Gpus | Sort-Object Discrete -Descending | Select-Object -First 1
     if ($gpu) {
         (Get-El 'GpuName').Text = $gpu.Name
+        if ($Script:GpuStep) { return $m }               # the bar belongs to the animation
         $used = Get-VramUsed
         if ($used -ge 0 -and $gpu.Vram -gt 0) {
-            (Get-El 'VramBar').Value = [Math]::Min(100.0, [double](100 * $used / $gpu.Vram))
+            $vb = Get-El 'VramBar'; $vb.BeginAnimation([Windows.Controls.ProgressBar]::ValueProperty, $null)
+            $vb.Value = [Math]::Min(100.0, [double](100 * $used / $gpu.Vram))
             (Get-El 'VramText').Text = TF 'home.vramFmt' @((Format-PBSize $used), (Format-PBSize $gpu.Vram))
         } else { (Get-El 'VramText').Text = T 'home.vramUnknown' }
     }
@@ -850,6 +962,7 @@ $Script:LiveTimer.Add_Tick({
     }
     if ($Script:ThemeMode -eq 'system' -and (Get-SystemTheme) -ne $script:Theme) { Set-Theme (Get-SystemTheme) }
     try { Watch-Games } catch { }
+    Clear-OldIndex
     if ($Script:ShowEvent) { try { if ($Script:ShowEvent.WaitOne(0)) { Show-Main } } catch { } }
 })
 
@@ -903,7 +1016,7 @@ function Start-Boost([switch]$Auto, [string]$GameName, $LaunchGame) {
     $Script:Busy.boost = $true
     $names = if ($Auto) { @() } else { @($Script:BgApps | Where-Object { $Script:BgChecked[$_.Name] } | ForEach-Object { $_.Name }) }
     (Get-El 'BtnBoost').IsEnabled = $false
-    if (-not $Auto -and -not $GameName) { (Get-El 'BoostResult').Text = T 'home.boosting' }
+    if (-not $Auto -and -not $GameName) { (Get-El 'BoostResult').Text = T 'home.boosting'; Show-RamTank }
     if ($GameName) { Set-Status (TF 'games.launching' @($GameName)) (G 0xE945) $true }
     $state = @{ Auto = [bool]$Auto; From = $Script:RingShown; Game = $GameName; Launch = $LaunchGame }
     Start-Background $BoostWork @([string[]]$names, [bool]$Auto) {
@@ -911,6 +1024,7 @@ function Start-Boost([switch]$Auto, [string]$GameName, $LaunchGame) {
         $r = Get-First $out
         $Script:Busy.boost = $false
         (Get-El 'BtnBoost').IsEnabled = $true
+        Close-RamTank ([bool]$r)
         if ($state.Launch) { [void](Start-PBGame $state.Launch) }
         if (-not $r) { (Get-El 'BoostResult').Text = ''; if ($state.Game) { Set-Status '' }; return }
         $msg = TF 'home.boostDone' @((Format-PBSize $r.Freed))
@@ -930,9 +1044,49 @@ function Start-Boost([switch]$Auto, [string]$GameName, $LaunchGame) {
     } $null $state
 }
 
+# The driver restart makes the screen black for about a second, so the liquid drains after the picture is back.
+# The bar goes down with it and then shows the use Windows reports, whatever that is.
+$Script:GpuStep = 0            # 0 idle, 1 before the restart, 2 screen black, 3 draining
+$Script:GpuTank = $null
+$Script:GpuTimer = New-Object Windows.Threading.DispatcherTimer
+$Script:GpuTimer.Add_Tick({
+    $Script:GpuTimer.Stop()
+    $value = [Windows.Controls.ProgressBar]::ValueProperty
+    try {
+        if ($Script:GpuStep -eq 1) {
+            $Script:GpuStep = 2
+            Invoke-PBGpuReset
+            $Script:GpuTimer.Interval = [TimeSpan]::FromMilliseconds(1900); $Script:GpuTimer.Start()
+        } elseif ($Script:GpuStep -eq 2) {
+            $Script:GpuStep = 3
+            Set-TankLevel $Script:GpuTank 0 1000 $null
+            (Get-El 'VramBar').BeginAnimation($value, (New-Object Windows.Media.Animation.DoubleAnimation 0.0, ([Windows.Duration][TimeSpan]::FromMilliseconds(1000))))
+            $Script:GpuTimer.Interval = [TimeSpan]::FromMilliseconds(1250); $Script:GpuTimer.Start()
+        } else { Close-GpuTank; Set-Status (T 'home.gpuDone') (G 0xE73E) $false 'Done' }
+    } catch { Close-GpuTank; Write-PBLog "GPU memory: $($_.Exception.Message)"; Set-Status $_.Exception.Message (G 0xE783) $false 'Crit' }
+})
+function Close-GpuTank {
+    $Script:GpuStep = 0
+    Hide-Tank $Script:GpuTank
+    $bar = Get-El 'VramBar'
+    $bar.BeginAnimation([Windows.Controls.ProgressBar]::ValueProperty, $null)
+    (Get-El 'BtnGpuReset').IsEnabled = $true
+    Update-Live | Out-Null
+    $to = $bar.Value; $bar.Value = 0; Set-Progress $bar $to
+}
 function Invoke-GpuReset {
-    Invoke-PBGpuReset
-    Set-Status (T 'home.gpuDone') (G 0xE73E) $false 'Done'
+    if ($Script:GpuStep) { return }
+    if (-not (Test-Motion)) {
+        Invoke-PBGpuReset
+        Set-Status (T 'home.gpuDone') (G 0xE73E) $false 'Done'
+        return
+    }
+    if (-not $Script:GpuTank) { $Script:GpuTank = New-Tank 'GpuScene' 56 '#38AEEB' '#0A6FA8' (& { $m = New-Glyph (G 0xE7F4) 26 'Text'; $m.Foreground = [Windows.Media.Brushes]::White; $m }) }
+    $Script:GpuStep = 1
+    (Get-El 'BtnGpuReset').IsEnabled = $false
+    (Get-El 'VramText').Text = T 'home.boosting'
+    Show-Tank $Script:GpuTank
+    $Script:GpuTimer.Interval = [TimeSpan]::FromMilliseconds(450); $Script:GpuTimer.Start()
 }
 
 # ------------------------------------------------------------ games: per-game optimization (profiles in games\*.json)
@@ -1379,6 +1533,16 @@ function Update-SettingsPage {
     [void]$list.Children.Add((New-SettingRow 'weekly' 'E81C' $Script:WeeklyOn $IsAdmin {
         param($on) Set-Weekly $on } (Get-WeeklyText)))
     [void]$list.Children.Add((New-ScheduleEditor $IsAdmin))
+    if ($RepoUrl) {
+        [void]$list.Children.Add((New-Separator 66))
+        [void]$list.Children.Add((New-SettingRow 'autoUpdate' 'E895' ([bool]$Settings.autoUpdate) $true {
+            param($on) $Settings.autoUpdate = $on; Save-Settings; Update-UpdateBar; if ($on) { Start-AutoUpdateCheck } }))
+    }
+    if ($Script:NewYear) {
+        $sl = Get-El 'List_season'; $sl.Children.Clear()
+        [void]$sl.Children.Add((New-SettingRow 'season' 'E787' ([bool]$Settings.season) $true {
+            param($on) $Settings.season = $on; Save-Settings; Update-Season }))
+    }
     Update-About
 }
 
@@ -1522,6 +1686,14 @@ function Update-About {
     [void]$panel.Children.Add((New-Text "$(T 'app.title')  v$AppVersion" 15 'Text' 'SemiBold'))
     $t = New-Text (T 'settings.aboutText') 13 'Text2'; $t.Margin = '0,2,0,12'
     [void]$panel.Children.Add($t)
+    if ($RepoUrl) {
+        $check = New-Object Windows.Controls.WrapPanel; $check.Margin = '0,0,0,4'
+        $b = New-Button (T 'update.check') (G 0xE895); $b.Margin = '0,0,12,8'; $b.IsEnabled = $Script:Upd.State -eq 'idle'
+        $b.Add_Click({ Start-UpdateCheck $true })
+        [void]$check.Children.Add($b)
+        if ($Script:Upd.Message) { $m = New-Text (T $Script:Upd.Message) 13 'Text2'; $m.VerticalAlignment = 'Center'; $m.Margin = '0,0,0,8'; [void]$check.Children.Add($m) }
+        [void]$panel.Children.Add($check)
+    }
 
     $row = New-Object Windows.Controls.WrapPanel
     [void]$row.Children.Add((New-LinkButton (T 'about.star') (G 0xE735) $RepoUrl 'AccentButton'))
@@ -1532,6 +1704,395 @@ function Update-About {
     $terms.Add_Click({ Show-Terms $false })
     [void]$row.Children.Add($terms)
     [void]$panel.Children.Add($row)
+}
+
+# ------------------------------------------------------------ file search (src\Search.cs)
+
+# The names of all files are listed when the page is opened, kept in memory while it is used and dropped five minutes
+# after. Opening a file goes through Explorer, so it does not get this app's administrator rights.
+$Script:Index = $null          # searched
+$Script:NewIndex = $null       # being built
+$Script:Asked = $false
+$Script:Found = $null
+$Script:SearchUsed = [datetime]::MinValue
+$SearchMax = 1000
+
+function Format-Count([long]$N) { return $N.ToString('N0', (Get-Culture2)) }
+function Update-SearchInfo {
+    $text = (Get-El 'SearchBox').Text.Trim(); $bar = Get-El 'SearchProgress'; $r = $Script:Found
+    $info = ''
+    if ($Script:NewIndex -and -not $Script:Index) {
+        $info = TF 'search.indexing' @((Format-Count $Script:NewIndex.Count))
+        if (-not $IsAdmin) { $info += ' ' + (T 'search.slow') }
+        $bar.Visibility = 'Visible'; Set-Progress $bar $Script:NewIndex.Percent
+    } else {
+        $bar.Visibility = 'Collapsed'; $bar.IsIndeterminate = $false
+        if (-not $text) { if ($Script:Index) { $info = TF 'search.ready' @((Format-Count $Script:Index.Count)) } }
+        elseif ($r) {
+            if (-not $r.Total) { $info = TF 'search.none' @($r.Query.Trim()) }
+            elseif ($r.Total -gt $SearchMax) { $info = TF 'search.first' @((Format-Count $r.Total), (Format-Count $SearchMax)) }
+            else { $info = TF 'search.count' @((Format-Count $r.Total)) }
+        }
+    }
+    (Get-El 'SearchInfo').Text = $info
+    (Get-El 'BtnIndex').IsEnabled = -not $Script:NewIndex
+}
+function Start-Index {
+    if ($Script:NewIndex) { return }
+    $Script:NewIndex = [BoostDeck.FileIndex]::Start([BoostDeck.FileIndex]::FixedDrives(), $IsAdmin)
+    Update-SearchInfo
+    $Script:SearchTimer.Start()
+}
+function Request-Search {
+    $Script:SearchUsed = Get-Date
+    $text = (Get-El 'SearchBox').Text
+    (Get-El 'SearchHint').Visibility = if ($text) { 'Collapsed' } else { 'Visible' }
+    if (-not $text.Trim()) { $Script:Asked = $false; $Script:Found = $null; (Get-El 'SearchList').ItemsSource = $null; Update-SearchInfo; return }
+    if ($Script:Index) { $Script:Asked = $true; $Script:Index.Ask($text, $SearchMax); $Script:SearchTimer.Start() }
+}
+$Script:SearchTimer = New-Object Windows.Threading.DispatcherTimer
+$Script:SearchTimer.Interval = [TimeSpan]::FromMilliseconds(40)
+$Script:SearchTimer.Add_Tick({
+    if ($Script:NewIndex) {
+        if ($Script:NewIndex.Ready) {
+            $Script:Index = $Script:NewIndex; $Script:NewIndex = $null
+            Write-PBLog "File search: $($Script:Index.Count) names ($($Script:Index.Method))"
+            [GC]::Collect()
+            Request-Search
+        }
+        if (-not $Script:Index -or -not $Script:NewIndex) { Update-SearchInfo }
+    }
+    if ($Script:Asked -and $Script:Index) {
+        $r = $Script:Index.Take()
+        if ($r) {
+            $Script:Asked = $false; $Script:Found = $r
+            $list = Get-El 'SearchList'; $list.ItemsSource = $r.Items
+            if ($r.Items.Count) { $list.ScrollIntoView($r.Items[0]) }
+            Update-SearchInfo
+        }
+    }
+    if (-not $Script:NewIndex -and -not $Script:Asked) { $Script:SearchTimer.Stop() }
+})
+function Set-SearchHeight {
+    # the list scrolls, not the page: it gets the height that is left under it
+    if ($Script:CurrentPage -ne 'search') { return }
+    $sc = Get-El 'Scroller'; $list = Get-El 'SearchList'
+    $top = $list.TranslatePoint((New-Object Windows.Point 0, 0), $sc).Y + $sc.VerticalOffset
+    if ($sc.ActualHeight -gt 0) { $list.Height = [Math]::Max(160, $sc.ActualHeight - $top - 40) }
+}
+function Open-Search {
+    $Script:SearchUsed = Get-Date
+    $old = if ($IsAdmin) { 2 } else { 15 }                # minutes; without administrator rights listing takes longer
+    if (-not $Screenshot -and (-not $Script:Index -or ((Get-Date) - $Script:Index.Built).TotalMinutes -ge $old)) { Start-Index }
+    Update-SearchInfo
+    [void]$Window.Dispatcher.BeginInvoke([Action]{ Set-SearchHeight; [void](Get-El 'SearchBox').Focus() }, [Windows.Threading.DispatcherPriority]::Loaded)
+}
+function Clear-OldIndex {
+    if ($Script:CurrentPage -eq 'search' -and $Window.IsVisible -and $Window.WindowState -ne 'Minimized') { $Script:SearchUsed = Get-Date; return }
+    if ($Script:Index -and -not $Script:NewIndex -and ((Get-Date) - $Script:SearchUsed).TotalMinutes -ge 5) {
+        $Script:Index = $null; $Script:Found = $null; (Get-El 'SearchList').ItemsSource = $null
+        [GC]::Collect()
+        if ($Script:CurrentPage -eq 'search') { $nav.SelectedIndex = 0 }      # listed again when the page is opened
+    }
+}
+function Open-Found($Item, [bool]$Show) {
+    if (-not $Item) { return }
+    if (-not (Test-Path -LiteralPath $Item.Path)) { (Get-El 'SearchInfo').Text = TF 'search.gone' @($Item.Name); return }
+    Start-Process explorer.exe $(if ($Show) { "/select,`"$($Item.Path)`"" } else { "`"$($Item.Path)`"" })
+}
+
+# ------------------------------------------------------------ updates
+
+# Once a day the app asks GitHub for the newest release. With automatic updates on, a newer one is downloaded quietly and
+# installed when BoostDeck quits, or right away when it has just started with Windows. Otherwise (setting off, Windows
+# would have to ask for permission, or that version failed before) a card offers the Update button. A copy that setup did
+# not install (a source folder) gets a link instead.
+$InstallKind = Get-PBInstallKind $Root
+$Script:Upd = @{ State = 'idle'; Info = $null; Percent = 0; Problem = ''; Hidden = $false; Message = ''; Notice = ''; Ready = $false; Quiet = $false }   # State: idle, checking, downloading, waiting, installing
+$Script:AppStarted = Get-Date
+$Script:SessionEnding = $false
+
+function Test-AutoInstall {
+    return $Script:Upd.Info -and (Test-PBAutoInstall ([bool]$Settings.autoUpdate) $InstallKind $IsAdmin $Script:Upd.Info.Version ([string]$Settings.updateFailed))
+}
+
+function Update-UpdateBar {
+    $u = $Script:Upd
+    $bar = Get-El 'UpdateBar'; $panel = Get-El 'UpdatePanel'; $panel.Children.Clear()
+    $Script:UpdTitle = $null; $Script:UpdBar = $null
+    if (-not $u.Notice -and (-not $u.Info -or $u.Hidden -or ($u.Quiet -and $u.State -eq 'downloading'))) { $bar.Visibility = 'Collapsed'; return }
+    $ready = $u.Ready -and -not $u.Problem -and (Test-AutoInstall)     # downloaded, will install by itself
+    $working = $u.State -in 'downloading', 'waiting', 'installing'
+    $sub = ''; $brush = 'Text2'; $glyph = 'E895'
+    if ($u.Notice) {
+        $title = TF "update.$($u.Notice)" @($AppVersion); $page = "$RepoUrl/releases/tag/v$AppVersion"
+        $glyph = if ($u.Notice -eq 'done') { 'E73E' } else { 'E783' }
+    } else {
+        $page = $u.Info.Page
+        if ($working) { $title = TF "update.$($u.State)" @($u.Info.Version, $u.Percent) }
+        else {
+            $title = TF 'update.ready' @($u.Info.Version); $sub = T 'update.readySub'
+            if ($ready) { $title = TF 'update.downloaded' @($u.Info.Version); $sub = T 'update.downloadedSub' }
+            if ($InstallKind -eq 'none') { $sub = '' }
+            if ($u.Problem) { $sub = TF "update.$($u.Problem)" @($AppVersion); $brush = 'Crit' }
+        }
+    }
+    $dock = New-Object Windows.Controls.DockPanel
+    $tile = New-Tile $glyph 'home' 34; [Windows.Controls.DockPanel]::SetDock($tile, 'Left'); [void]$dock.Children.Add($tile)
+    if (-not $working) {
+        $row = New-Object Windows.Controls.StackPanel; $row.Orientation = 'Horizontal'; $row.VerticalAlignment = 'Center'
+        [Windows.Controls.DockPanel]::SetDock($row, 'Right')
+        $later = New-Button $(if ($u.Notice) { T 'dlg.close' } else { T 'update.later' }) ''
+        $later.Margin = '0,0,8,0'
+        $later.Add_Click({ if ($Script:Upd.Notice) { $Script:Upd.Notice = '' } else { $Script:Upd.Hidden = $true }; Update-UpdateBar })
+        $notes = New-Button (T 'update.notes') ''; $notes.Tag = $page; $notes.Margin = '0,0,8,0'
+        $notes.Add_Click({ param($s, $e) Open-Link $s.Tag })
+        [void]$row.Children.Add($later)
+        if ($u.Notice -ne 'failed') { [void]$row.Children.Add($notes) }
+        if (-not $u.Notice) {
+            $go = New-Button $(if ($InstallKind -eq 'none') { T 'update.page' } elseif ($ready) { T 'update.now' } else { T 'update.button' }) '' 'AccentButton'
+            $go.Add_Click({ if ($InstallKind -eq 'none') { Open-Link $Script:Upd.Info.Page } else { Start-Update } })
+            [void]$row.Children.Add($go)
+        }
+        [void]$dock.Children.Add($row)
+    }
+    $mid = New-Object Windows.Controls.StackPanel; $mid.Margin = '14,0,16,0'; $mid.VerticalAlignment = 'Center'
+    $Script:UpdTitle = New-Text $title 14.5 'Text' 'SemiBold'
+    [void]$mid.Children.Add($Script:UpdTitle)
+    if ($sub) { $s = New-Text $sub 13 $brush; $s.Margin = '0,2,0,0'; [void]$mid.Children.Add($s) }
+    if ($working) {
+        $pb = New-Object Windows.Controls.ProgressBar
+        $pb.Style = $Window.Resources['Bar']; $pb.Maximum = 100; $pb.Margin = '0,8,0,0'
+        Set-Res $pb ([Windows.Controls.Control]::ForegroundProperty) 'Accent'
+        $pb.Value = if ($u.State -eq 'downloading') { $u.Percent } else { 100 }
+        [Windows.Automation.AutomationProperties]::SetName($pb, $title)
+        [void]$mid.Children.Add($pb); $Script:UpdBar = $pb
+    }
+    [void]$dock.Children.Add($mid)
+    [void]$panel.Children.Add($dock)
+    $bar.Visibility = 'Visible'
+}
+
+function Set-UpdateState([string]$State, [string]$Problem = '') {
+    $Script:Upd.State = $State; $Script:Upd.Problem = $Problem
+    Update-UpdateBar
+    if ($Script:CurrentPage -eq 'settings') { Update-About }
+}
+
+function Start-UpdateCheck([bool]$Manual) {
+    if ($Script:Upd.State -ne 'idle' -or -not $RepoUrl) { return }
+    $Script:Upd.Message = if ($Manual) { 'update.checking' } else { '' }
+    Set-UpdateState 'checking' $Script:Upd.Problem
+    Start-Background {
+        param($mod, $sync, $umod, $repo, $current)
+        Import-Module $umod -DisableNameChecking
+        try { @{ Ok = $true; Update = (Get-PBUpdate $repo $current) } } catch { @{ Ok = $false; Detail = $_.Exception.Message } }
+    } @($UpdateModule, $RepoUrl, $AppVersion) {
+        param($out, $sync, $manual)
+        $r = Get-First $out
+        if ($r -and $r.Ok) {
+            $previous = if ($Script:Upd.Info) { $Script:Upd.Info.Version } else { '' }
+            $Script:Upd.Info = $r.Update
+            if ($r.Update -and $r.Update.Version -ne $previous) { $Script:Upd.Hidden = $false; $Script:Upd.Ready = $false }
+            $Settings.lastUpdateCheck = (Get-Date).ToString('s')
+            $Settings.updateKnown = if ($r.Update) { $r.Update.Version } else { '' }
+            Save-Settings
+            $Script:Upd.Message = if ($manual -and -not $r.Update) { 'update.none' } else { '' }
+        } else {
+            if ($r) { Write-PBLog "Update check failed: $($r.Detail)" }
+            $Script:Upd.Message = if ($manual) { 'update.offline' } else { '' }
+        }
+        Set-UpdateState 'idle'
+        if ($manual -and $Script:Upd.Info) { (Get-El 'Scroller').ScrollToTop() }
+        if ($r -and $r.Ok -and (Test-AutoInstall)) { Start-Update $false (-not $manual) }
+    } $null $Manual
+}
+
+function Start-AutoUpdateCheck {
+    if ($Settings.autoUpdate -and $TermsAccepted -and (Test-PBCheckDue $Settings.lastUpdateCheck ([string]$Settings.updateKnown) $AppVersion (Get-Date))) { Start-UpdateCheck $false }
+}
+
+# -Install $false: download only, it is installed later. A file downloaded before is checked again, not fetched again.
+function Start-Update([bool]$Install = $true, [bool]$Quiet = $false) {
+    if ($Script:Upd.State -ne 'idle') { return }
+    $Script:Upd.Percent = 0; $Script:Upd.Quiet = $Quiet
+    Set-UpdateState 'downloading'
+    Start-Background {
+        param($mod, $sync, $umod, $info, $folder)
+        Import-Module $umod -DisableNameChecking
+        Save-PBUpdate $info $folder $sync
+    } @($UpdateModule, $Script:Upd.Info, (Get-PBUpdateFolder $Root $IsAdmin)) {
+        param($out, $sync, $install)
+        $r = Get-First $out
+        if (-not $r -or $r.Error) {
+            Write-PBLog "Update to $($Script:Upd.Info.Version) not downloaded: $(if ($r) { $r.Detail })"
+            # a quiet download says nothing and is tried again with the next check
+            $problem = if ($Script:Upd.Quiet) { '' } elseif ($r) { $r.Error } else { 'network' }
+            $Script:Upd.Quiet = $false; $Script:Upd.Ready = $false
+            Set-UpdateState 'idle' $problem
+            return
+        }
+        $Script:UpdFile = $r.File
+        $Script:Upd.Quiet = $false; $Script:Upd.Ready = $true
+        if (-not $install) {
+            Set-UpdateState 'idle'
+            # just started with Windows and nobody has opened it yet: install now and come back in the tray
+            if ($Tray -and -not $Script:Started -and ((Get-Date) - $Script:AppStarted).TotalMinutes -lt 5) { Start-Update }
+            return
+        }
+        Set-UpdateState 'waiting'
+        $Script:UpdTimer.Start()
+    } {
+        param($sync)
+        if ($sync['Percent'] -and $Script:Upd.State -eq 'downloading' -and $Script:UpdBar) {
+            $Script:Upd.Percent = $sync['Percent']
+            $Script:UpdBar.Value = $Script:Upd.Percent
+            $Script:UpdTitle.Text = TF 'update.downloading' @($Script:Upd.Info.Version, $Script:Upd.Percent)
+        }
+    } $Install
+}
+
+# BoostDeck is quitting and a checked download is waiting: replace the files now, without opening it again.
+# Not while Windows shuts down; the next start installs it then.
+function Install-PendingUpdate {
+    $u = $Script:Upd
+    if ($Script:SessionEnding -or $u.State -ne 'idle' -or -not $u.Ready -or -not (Test-AutoInstall)) { return }
+    if (-not (Test-PBUpdateFile $Script:UpdFile $u.Info)) { return }
+    try {
+        $Settings.updatingTo = $u.Info.Version; Save-Settings
+        Write-PBLog "Update to $($u.Info.Version): installing while quitting"
+        [void](Start-PBUpdateSetup $Script:UpdFile $InstallKind $IsAdmin $true $false)
+    } catch {
+        $Settings.updatingTo = ''; Save-Settings
+        Write-PBLog "Update: setup did not start: $($_.Exception.Message)"
+    }
+}
+
+# Setup closes this app, so it starts only when no change to Windows is running. If setup ends and the app is still
+# here, the update did not happen.
+$Script:UpdFile = $null
+$Script:UpdProc = $null
+$Script:UpdTimer = New-Object Windows.Threading.DispatcherTimer
+$Script:UpdTimer.Interval = [TimeSpan]::FromMilliseconds(400)
+$Script:UpdTimer.Add_Tick({
+    if (-not $Script:UpdProc) {
+        if (@($Script:Busy.Values | Where-Object { $_ }).Count -or $Script:SchedTimer.IsEnabled) { return }
+        Set-UpdateState 'installing'
+        $Settings.updatingTo = $Script:Upd.Info.Version; Save-Settings
+        $Window.IsEnabled = $false                    # nothing new may start now
+        if ($Script:TrayIcon) { $Script:TrayIcon.Visible = $false }
+        try {
+            Write-PBLog "Update to $($Script:Upd.Info.Version): starting setup"
+            $Script:UpdProc = Start-PBUpdateSetup $Script:UpdFile $InstallKind $IsAdmin $false ([bool]($Script:TrayIcon -and -not $Window.IsVisible))
+            return
+        } catch {
+            $x = $_.Exception; while ($x.InnerException) { $x = $x.InnerException }
+            $problem = if ($x -is [ComponentModel.Win32Exception] -and $x.NativeErrorCode -eq 1223) { 'cancelled' } else { 'failed' }
+            Write-PBLog "Update: setup did not start: $($x.Message)"
+        }
+    } elseif ($Script:UpdProc.HasExited) {
+        $problem = 'failed'
+        Write-PBLog "Update: setup ended with $($Script:UpdProc.ExitCode)"
+    } else { return }
+    $Script:UpdTimer.Stop(); $Script:UpdProc = $null
+    $Settings.updatingTo = ''; $Script:Upd.Ready = $false
+    if ($problem -eq 'failed') { $Settings.updateFailed = $Script:Upd.Info.Version }     # offer the button, do not retry alone
+    Save-Settings
+    $Window.IsEnabled = $true
+    if ($Script:TrayIcon) { $Script:TrayIcon.Visible = $true }
+    Set-UpdateState 'idle' $problem
+})
+$Script:UpdDaily = New-Object Windows.Threading.DispatcherTimer      # the app can stay in the tray for days
+$Script:UpdDaily.Interval = [TimeSpan]::FromHours(1)
+$Script:UpdDaily.Add_Tick({ Start-AutoUpdateCheck })
+
+# ------------------------------------------------------------ New Year theme
+
+# Snow falls behind the cards and in the New Year card. It stands still while the window is not the active one, so it
+# never takes GPU time from a game, and with Windows' animation effects off (or without a graphics card) it does not move.
+$Script:NewYear = Get-PBNewYear $(if ($Today) { [datetime]$Today } else { Get-Date })
+$Script:SnowClocks = @{}
+$Script:SnowMoves = [Windows.SystemParameters]::ClientAreaAnimation -and ([Windows.Media.RenderCapability]::Tier -shr 16) -gt 0
+
+function New-Snow([string]$Name, [int]$Count, [double]$Largest, $Fill) {
+    $canvas = Get-El $Name
+    $canvas.Children.Clear()
+    if ($Script:SnowClocks[$Name]) { $Script:SnowClocks[$Name].Controller.Remove(); $Script:SnowClocks.Remove($Name) }
+    $w = $canvas.ActualWidth; $h = $canvas.ActualHeight
+    if ($w -lt 1 -or $h -lt 1) { return }
+    $rnd = New-Object Random
+    $all = New-Object Windows.Media.Animation.ParallelTimeline
+    [Windows.Media.Animation.Timeline]::SetDesiredFrameRate($all, 24)
+    $forever = [Windows.Media.Animation.RepeatBehavior]::Forever
+    $moves = @()
+    for ($i = 0; $i -lt $Count; $i++) {
+        $size = 2 + $rnd.NextDouble() * ($Largest - 2)
+        $dot = New-Object Windows.Shapes.Ellipse
+        $dot.Width = $size; $dot.Height = $size; $dot.Opacity = 0.35 + 0.5 * $rnd.NextDouble()
+        if ($Fill) { $dot.Fill = $Fill } else { Set-Res $dot ([Windows.Shapes.Shape]::FillProperty) 'Snow' }
+        [Windows.Controls.Canvas]::SetLeft($dot, $rnd.NextDouble() * $w)
+        $move = New-Object Windows.Media.TranslateTransform
+        $move.Y = $rnd.NextDouble() * $h
+        $dot.RenderTransform = $move
+        [void]$canvas.Children.Add($dot)
+        if (-not $Script:SnowMoves) { continue }
+        # larger flakes look nearer and fall faster; the negative begin time spreads them over the height at once
+        $sec = $h / (12 + 7 * $size)
+        $fall = New-Object Windows.Media.Animation.DoubleAnimation -8.0, ($h + 8), ([Windows.Duration][TimeSpan]::FromSeconds($sec))
+        $fall.RepeatBehavior = $forever; $fall.BeginTime = [TimeSpan]::FromSeconds(-$sec * $rnd.NextDouble())
+        $side = 4 + 10 * $rnd.NextDouble(); $swing = 3 + 3 * $rnd.NextDouble()
+        $sway = New-Object Windows.Media.Animation.DoubleAnimation (-$side), $side, ([Windows.Duration][TimeSpan]::FromSeconds($swing))
+        $sway.AutoReverse = $true; $sway.RepeatBehavior = $forever; $sway.BeginTime = [TimeSpan]::FromSeconds(-$swing * $rnd.NextDouble())
+        $sway.EasingFunction = New-Object Windows.Media.Animation.SineEase -Property @{ EasingMode = 'EaseInOut' }
+        $all.Children.Add($fall); $all.Children.Add($sway)
+        $moves += $move
+    }
+    if (-not $moves.Count) { return }
+    $clock = $all.CreateClock()
+    for ($i = 0; $i -lt $moves.Count; $i++) {
+        $moves[$i].ApplyAnimationClock([Windows.Media.TranslateTransform]::YProperty, $clock.Children[2 * $i])
+        $moves[$i].ApplyAnimationClock([Windows.Media.TranslateTransform]::XProperty, $clock.Children[2 * $i + 1])
+    }
+    $Script:SnowClocks[$Name] = $clock
+}
+function Update-SnowMotion {
+    $on = $Screenshot -or ($Window.IsActive -and $Window.WindowState -ne 'Minimized')
+    foreach ($n in @($Script:SnowClocks.Keys)) {
+        $c = $Script:SnowClocks[$n].Controller
+        if ($on -and ($n -ne 'SeasonSnow' -or $Script:CurrentPage -eq 'home')) { $c.Resume() } else { $c.Pause() }
+    }
+}
+function Start-Snow {
+    if (-not $Script:NewYear) { return }
+    if (-not $Settings.season) {
+        foreach ($n in @($Script:SnowClocks.Keys)) { $Script:SnowClocks[$n].Controller.Remove() }
+        $Script:SnowClocks.Clear()
+        foreach ($n in 'Snow', 'SnowSide', 'SeasonSnow') { (Get-El $n).Children.Clear() }
+        return
+    }
+    New-Snow 'Snow' 28 5 $null
+    New-Snow 'SnowSide' 9 4 $null
+    New-Snow 'SeasonSnow' 24 4.5 ([Windows.Media.Brushes]::White)
+    Update-SnowMotion
+}
+function Update-Season {
+    $on = $Script:NewYear -and $Settings.season
+    (Get-El 'SeasonCard').Visibility = if ($on) { 'Visible' } else { 'Collapsed' }
+    (Get-El 'SeasonSetting').Visibility = if ($Script:NewYear) { 'Visible' } else { 'Collapsed' }
+    if ($on) { (Get-El 'SeasonText').Text = TF $(if ($Script:NewYear.Arrived) { 'season.after' } else { 'season.before' }) @($Script:NewYear.Year) }
+    if ($on -ne [bool](Get-El 'Snow').Children.Count) { $Script:SnowTimer.Start() }
+}
+$Script:SnowTimer = New-Object Windows.Threading.DispatcherTimer     # waits until a resize has ended
+$Script:SnowTimer.Interval = [TimeSpan]::FromMilliseconds(200)
+$Script:SnowTimer.Add_Tick({ $Script:SnowTimer.Stop(); Start-Snow })
+if ($Script:NewYear) {
+    foreach ($n in 'Snow', 'SeasonSnow') { (Get-El $n).Add_SizeChanged({ $Script:SnowTimer.Stop(); $Script:SnowTimer.Start() }) }
+    # rounded corners for the scene inside the card
+    (Get-El 'SeasonScene').Add_SizeChanged({ param($s, $e)
+        $s.Clip = New-Object Windows.Media.RectangleGeometry (New-Object Windows.Rect 0, 0, $s.ActualWidth, $s.ActualHeight), 14, 14 })
+    $Window.Add_Activated({ Update-SnowMotion })
+    $Window.Add_Deactivated({ Update-SnowMotion })
+    $Window.Add_StateChanged({ Update-SnowMotion })
 }
 
 # ------------------------------------------------------------ tray
@@ -1562,6 +2123,33 @@ function Enable-Tray {
 }
 
 # ------------------------------------------------------------ wire up
+Step-Splash 0.8
+
+(Get-El 'SearchBox').Add_TextChanged({ Request-Search })
+(Get-El 'SearchBox').Add_PreviewKeyDown({ param($s, $e)
+    $list = Get-El 'SearchList'
+    if ($e.Key -eq 'Escape' -and $s.Text) { $s.Text = ''; $e.Handled = $true }
+    elseif ($e.Key -eq 'Down' -and $list.Items.Count) {
+        if ($list.SelectedIndex -lt 0) { $list.SelectedIndex = 0 }
+        $list.ScrollIntoView($list.SelectedItem); $list.UpdateLayout()
+        $c = $list.ItemContainerGenerator.ContainerFromItem($list.SelectedItem); if ($c) { [void]$c.Focus() }
+        $e.Handled = $true
+    } elseif ($e.Key -eq 'Return' -and $list.Items.Count) { Open-Found $(if ($list.SelectedItem) { $list.SelectedItem } else { $list.Items[0] }) $false; $e.Handled = $true }
+})
+(Get-El 'SearchList').Add_KeyDown({ param($s, $e) if ($e.Key -eq 'Return' -and $e.OriginalSource -is [Windows.Controls.ListBoxItem]) { Open-Found $s.SelectedItem $false; $e.Handled = $true } })
+(Get-El 'SearchList').Add_MouseDoubleClick({ param($s, $e)
+    $row = [Windows.Controls.ItemsControl]::ContainerFromElement($s, $e.OriginalSource)
+    if ($row -and $e.ChangedButton -eq 'Left') { Open-Found $row.DataContext $false } })
+(Get-El 'SearchList').AddHandler([Windows.Controls.Primitives.ButtonBase]::ClickEvent, [Windows.RoutedEventHandler]{ param($s, $e)
+    if ($e.OriginalSource.Tag -eq 'show') { Open-Found $e.OriginalSource.DataContext $true } })
+(Get-El 'BtnIndex').Add_Click({ Start-Index })
+(Get-El 'Scroller').Add_SizeChanged({ Set-SearchHeight })
+(Get-El 'StatusBar').Add_IsVisibleChanged({ [void]$Window.Dispatcher.BeginInvoke([Action]{ Set-SearchHeight }, [Windows.Threading.DispatcherPriority]::Loaded) })
+$Window.Add_PreviewKeyDown({ param($s, $e)
+    if ($e.Key -eq 'F' -and [Windows.Input.Keyboard]::Modifiers -eq 'Control' -and -not $Script:TermsOverlay -and (Get-El 'Welcome').Visibility -ne 'Visible') {
+        $nav.SelectedIndex = @($NavDef.Keys).IndexOf('search'); [void](Get-El 'SearchBox').Focus(); $e.Handled = $true
+    }
+})
 
 $nav.Add_SelectionChanged({ if ($nav.SelectedItem) { Show-Page $nav.SelectedItem.Tag } })
 (Get-El 'BtnScan').Add_Click({ Start-Scan })
@@ -1737,6 +2325,7 @@ function Show-Terms([bool]$Accept) {
             $script:TermsAccepted = $true
             Write-PBLog "Terms of use $TermsVersion accepted"
             Close-Terms
+            Start-AutoUpdateCheck
         })
         [void]$row.Children.Add($quit); [void]$row.Children.Add($ok)
         $focus = $ok
@@ -1767,11 +2356,13 @@ $Window.Add_Closing({ param($s, $e)
 $Window.Add_Closed({
     if ($Script:SchedTimer.IsEnabled) { Save-Schedule }   # do not lose a change made just before closing
     if ($Script:TrayIcon) { $Script:TrayIcon.Visible = $false; $Script:TrayIcon.Dispose() }
+    if (-not $Screenshot) { Install-PendingUpdate }
     if ([Windows.Application]::Current) { [Windows.Application]::Current.Shutdown() }
 })
 
 # ------------------------------------------------------------ start
 
+Step-Splash 0.88
 (Get-El 'MachineName').Text = ''   # filled in the background (reading it took 1-2 s before the window could open)
 Update-Texts
 Update-Lists
@@ -1805,6 +2396,7 @@ if ($Screenshot) {
     $Window.WindowStartupLocation = 'Manual'; $Window.Left = -20000; $Window.Top = 0; $Window.ShowActivated = $false
     $Window.Add_ContentRendered({
         $Window.Dispatcher.BeginInvoke([Action]{
+            if ($Script:NewYear) { Start-Snow; $Window.UpdateLayout() }
             # -Full (implied by -Deep) renders the whole scrollable content, taller than any screen
             $root = if ($Full) { (Get-El 'Scroller').Content } else { $Window.Content }
             $w = [int]$root.ActualWidth; $h = [int]$root.ActualHeight
@@ -1858,10 +2450,24 @@ Start-GamesLoad                     # needed in the tray too: automatic boost wh
 if ($Tray) { Start-BgList }
 $Script:LiveTimer.Start()
 
+# the last update: say how it ended, then remove what it left behind
+if ($Settings.updatingTo) {
+    if ([string]$Settings.updatingTo -eq $AppVersion) { $Script:Upd.Notice = 'done' } elseif (Test-PBNewer ([string]$Settings.updatingTo) $AppVersion) { $Script:Upd.Notice = 'failed'; $Settings.updateFailed = [string]$Settings.updatingTo }
+    $Settings.updatingTo = ''; Save-Settings
+    Update-UpdateBar
+}
+if ($InstallKind -ne 'none') {
+    Start-Background { param($mod, $sync, $umod, $folders, $current) Import-Module $umod -DisableNameChecking; Remove-PBUpdateFiles $folders $current } @($UpdateModule, @((Join-Path $Root 'update'), (Join-Path $env:LOCALAPPDATA 'BoostDeck\update')), $AppVersion) { }
+}
+Start-AutoUpdateCheck
+$Script:UpdDaily.Start()
+
 $app = [Windows.Application]::Current
 if (-not $app) { $app = New-Object Windows.Application }
 $app.ShutdownMode = 'OnExplicitShutdown'
+$app.Add_SessionEnding({ $Script:SessionEnding = $true })
 if (-not $Tray) {
+    Step-Splash 1
     $Window.Add_ContentRendered({
         # BoostDeck.exe showed a loading window while the app started: replace it with this one
         if ('BoostDeck.Splash' -as [type]) { [BoostDeck.Splash]::Close(); [void]$Window.Activate() }

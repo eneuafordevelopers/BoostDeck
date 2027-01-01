@@ -95,6 +95,7 @@ namespace BoostDeck
                     rs.ApartmentState = ApartmentState.STA;
                     rs.ThreadOptions = PSThreadOptions.UseCurrentThread;
                     rs.Open();
+                    Splash.Progress(0.2);
                     using (var ps = PowerShell.Create())
                     {
                         ps.Runspace = rs;

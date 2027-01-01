@@ -1,4 +1,4 @@
-**Version 1.0**
+**Version 1.1**
 
 1. **Parties.** BoostDeck is provided by Eneua Technologies ("Eneua"), Türkiye. Contact: support@eneua.com.
 2. **What it does.** With your approval, BoostDeck changes Windows settings, the registry, services and scheduled tasks. It deletes the temporary files you select, closes background apps and adjusts game settings. Weekly cleanup and automatic boost run on their own once you turn them on.
@@ -9,4 +9,4 @@
 7. **Trademarks.** Steam, Epic Games, NVIDIA, AMD, Intel, Windows and game names are trademarks of their owners. BoostDeck is not affiliated with or endorsed by them.
 8. **Law.** The laws of Türkiye apply. Mandatory consumer rights in your country of residence are not affected.
 
-**Privacy.** BoostDeck doesn't connect to the internet on its own and sends no data to Eneua. Clicking a link opens your browser. Your settings are kept in `%APPDATA%\BoostDeck`; the change backup and activity log are in `%ProgramData%\BoostDeck`. If you save the system report, the file contains details about your computer and hardware, so check it before you share it.
+**Privacy.** BoostDeck sends no data to Eneua. It connects to GitHub once a day to see whether there is a new version, and when you check or update yourself; GitHub sees your IP address when it does. You can turn the automatic check off in Settings. While automatic updates are on, a new version is downloaded from GitHub, compared with the SHA-256 listed there, and installed without asking when BoostDeck quits or when it starts with Windows. If you turn this off with the same setting, an update is installed only when you press Update. Clicking a link opens your browser. Your settings are kept in `%APPDATA%\BoostDeck`; the change backup and activity log are in `%ProgramData%\BoostDeck`. If you save the system report, the file contains details about your computer and hardware, so check it before you share it.

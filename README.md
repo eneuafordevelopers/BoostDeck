@@ -23,7 +23,7 @@ English · Türkçe · 简体中文 · Русский · Español · Português 
 
 ## Download
 
-1. Download **`BoostDeck-v1.0.0.exe`** from [Releases](https://github.com/eneuafordevelopers/BoostDeck/releases/latest):
+1. Download **`BoostDeck-v<version>.exe`** from [Releases](https://github.com/eneuafordevelopers/BoostDeck/releases/latest):
    one file, nothing else to unzip or install first.
 2. Double-click it and accept the administrator prompt. Setup asks for your language, installs to
    `C:\Program Files\BoostDeck` and can start the app. Without the prompt it installs for your user only and opens in
@@ -31,7 +31,14 @@ English · Türkçe · 简体中文 · Русский · Español · Português 
 3. Read and accept the terms of use on the first start ([English](terms/en.md), [Türkçe](terms/tr.md)). You can change
    the language later in Settings.
 
-Running the same file again updates BoostDeck; your settings and backups stay.
+### Updates
+
+BoostDeck asks GitHub once a day whether there is a newer version. It downloads a new one in the background, compares it
+with the SHA-256 GitHub lists for the release and installs it when BoostDeck quits, or when it starts with Windows. Your
+settings and backups stay, and if a file cannot be replaced the old version is put back. If Windows would have to ask for
+permission, or you turned automatic updates off in **Settings → Automation**, a card offers an **Update** button instead.
+
+Version 1.0 has no updater: download the new exe once, run it and press **Update**.
 
 BoostDeck runs on **Windows 10 and 11** only. On older Windows, Windows Server or Wine, setup stops with a message
 before it writes anything.
@@ -51,7 +58,7 @@ Scheduled cleanup, start with Windows and the Start menu entry are removed in bo
 
 The exe is not code-signed yet, so Windows SmartScreen may show "Windows protected your PC". Choose
 **More info → Run anyway** only after the file's SHA-256 matches the one in the release notes
-(`Get-FileHash .\BoostDeck-v1.0.0.exe`), or build the exe yourself from the source (see [Build](#build)).
+(`Get-FileHash .\BoostDeck-v<version>.exe`), or build the exe yourself from the source (see [Build](#build)).
 
 ## Home
 
@@ -111,6 +118,12 @@ Game support grows one file at a time; pull requests are welcome. Copy `games/_t
 BoostDeck deliberately does **not** turn off Defender, the firewall or memory integrity, touch your Downloads,
 clear Prefetch or disable updates. Those cause more harm than good.
 
+## Find Files
+
+Type part of a name and the matching files and folders on all fixed drives appear at once (Ctrl+F from any page). Enter or a
+double-click opens the file, the folder button shows it in Explorer. `*.mp4`, `report.t?t` and `folder\name` work, and
+`istanbul` also finds `İstanbul`. The page only reads names; the list stays in memory and is dropped after use.
+
 ## Safety
 
 * **Scanning never changes anything.** Detection is read-only and works without admin rights.
@@ -126,7 +139,7 @@ clear Prefetch or disable updates. Those cause more harm than good.
 * Deleted files cannot be undone; the confirmation says so. Duplicates and broken shortcuts go to the Recycle Bin
   (each duplicate is first compared byte for byte with the file that stays; a file that does not fit in the Recycle Bin is left where it is).
 * Automatic RAM boost never runs while a full-screen game is in front.
-* Log: `%ProgramData%\BoostDeck\log.txt`. Nothing is sent over the network.
+* Log: `%ProgramData%\BoostDeck\log.txt`. BoostDeck sends no data to Eneua. Its only connection is to GitHub, for updates.
 
 ## Build
 
@@ -156,11 +169,13 @@ BoostDeck.exe / build.ps1   launcher and its build script
 BoostDeck.ps1               UI (WPF) and command line
 src/BoostDeck.Core.psm1     tasks: Detect / Apply, boost, games, deep clean, report
 src/BoostDeck.Backup.psm1   backup store and undo (registry, services, scheduled tasks), shared by all modules
+src/Search.cs               file search: lists the names on the fixed drives and searches them in memory
+src/BoostDeck.Update.psm1   update check, download and SHA-256 comparison
 src/BoostDeck.Gpu.psm1      GPU Optimizer: GPU detection and the per-vendor feature catalog
 tests/                      Pester tests (Pester 3.4 ships with Windows): Invoke-Pester .\tests
 src/Native.cs               memory lists, recycle bin, title bar, fast folder scans
 src/Launcher.cs             PowerShell host, elevation, single instance
-src/Setup.cs                the download: installer and uninstaller in one exe
+src/Setup.cs                the download: installer, updater and uninstaller in one exe
 src/MainWindow.xaml         layout and styles
 src/app.json                version number and repository address
 lang/*.json                 translations (add a file to add a language)
@@ -192,7 +207,7 @@ Translations other than Turkish and English were written without a native-speake
 **GPU belleğini boşalt** ve tik kutulu **temizlik** listesi var; **Derin Temizlik** büyük uygulamaları, kopya
 dosyaları ve sıkıştırılabilecek oyunları gösterir. **Oyun** sayfası Steam ve Epic oyunlarını bulur, her oyunu tek
 tıkla optimize eder ve **Hızlandır ve Başlat** ile açar. [Son sürümden](https://github.com/eneuafordevelopers/BoostDeck/releases/latest)
-tek exe'yi indir, çift tıkla ve dilini seç. Ayar değişikliklerinden önce geri yükleme noktası oluşturulur; ayarlar
+tek exe'yi indir, çift tıkla ve dilini seç. Yeni sürümler arka planda iner ve BoostDeck kapanınca kurulur. Ayar değişikliklerinden önce geri yükleme noktası oluşturulur; ayarlar
 **Ayarlar → Değişiklikleri Geri Al** ile geri alınır. Silinen dosyalar, kaldırılan uygulamalar ve sıkıştırma
 BoostDeck'ten geri alınamaz.
 Beğendiysen depoya ⭐ vermeyi unutma.

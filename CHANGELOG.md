@@ -1,6 +1,23 @@
 # Changelog
 
-## Unreleased
+## 1.1
+
+* Automatic updates: BoostDeck looks at GitHub once a day, downloads a new version in the background, compares it with
+  the release's SHA-256 and installs it when BoostDeck quits (or when it starts with Windows); settings and backups stay.
+  If a file cannot be replaced, the old version is put back. Where Windows would ask for permission, or with the switch
+  in Settings off, a card offers an Update button instead.
+* Running the new exe over an older version only offers to update it: no language or folder questions.
+* Find Files: a new page that finds files and folders by name while you type, on all fixed drives. Case, accents and the
+  Turkish i letters don't matter; `*`, `?` and `folder\name` work. With administrator rights NTFS drives are listed
+  straight from their file table (read-only). The list stays in memory while the page is used and is never saved or sent.
+* Freeing memory is shown: a memory module drains like a liquid while RAM is freed, and the graphics card's tile and
+  bar do the same after the driver restart. Both are left out when Windows' animation effects are off.
+* The loading window, the scan and the changes being applied have a bar that fills with the steps that are done.
+* New Year theme from December 20 to January 7: falling snow and a New Year card on Home, in six languages. The snow stands
+  still while another window is in front or when Windows' animation effects are off, and it can be turned off in Settings.
+* Terms of use 1.1: the privacy part describes the connection to GitHub. The terms are shown once more after the update.
+
+## 1.0 — first public release
 
 * One download, `BoostDeck-v<version>.exe`: a setup window asks for the language (the app does not ask
   again), shows the progress and can start BoostDeck; it adds it to Settings > Apps and updates it when run
@@ -34,11 +51,7 @@
 * The publisher shown by Windows is Eneua Technologies.
 * GPU Optimizer groundwork: GPU detection by PCI vendor id (NVIDIA, AMD, Intel) with real VRAM size and the
   vendor's driver version, and a feature catalog that offers only the features for the GPUs found.
-
-## 1.0.0 — first public release
-
 * The game optimizer is marked as experimental (potion badge on the Gaming page, all six languages).
-* Two downloads: a single-file exe that unpacks to Program Files, and a portable zip.
 * Home: one-click RAM boost with background app list, GPU memory free (graphics driver restart),
   cleanup checklist with sizes, Deep Clean (large apps, Windows space, game compression, duplicates, large files).
 * Games: Steam and Epic games found automatically; per-game Optimize / Undo (fullscreen optimizations,

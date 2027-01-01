@@ -243,6 +243,38 @@
       </Setter>
     </Style>
 
+    <!-- a search result: the whole row is the target, the keyboard focus is drawn on it -->
+    <Style x:Key="ResultRow" TargetType="ListBoxItem">
+      <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
+      <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="ListBoxItem">
+            <Border x:Name="bd" CornerRadius="8" Padding="10,6" Margin="8,0" MinHeight="48" Background="Transparent" BorderThickness="2" BorderBrush="Transparent">
+              <ContentPresenter VerticalAlignment="Center"/>
+            </Border>
+            <ControlTemplate.Triggers>
+              <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="bd" Property="Background" Value="{DynamicResource NavHover}"/></Trigger>
+              <Trigger Property="IsSelected" Value="True"><Setter TargetName="bd" Property="Background" Value="{DynamicResource NavSelected}"/></Trigger>
+              <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="bd" Property="BorderBrush" Value="{DynamicResource Accent}"/></Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+    <Style x:Key="SearchField" TargetType="TextBox">
+      <Setter Property="Foreground" Value="{DynamicResource Text}"/>
+      <Setter Property="CaretBrush" Value="{DynamicResource Text}"/>
+      <Setter Property="SelectionBrush" Value="{DynamicResource Accent}"/>
+      <Setter Property="FontSize" Value="17"/>
+      <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="TextBox"><ScrollViewer x:Name="PART_ContentHost" Focusable="False" VerticalAlignment="Center" Padding="0"/></ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+
     <Style x:Key="Bar" TargetType="ProgressBar">
       <Setter Property="Height" Value="8"/>
       <Setter Property="Template">
@@ -266,6 +298,8 @@
 
     <!-- Sidebar -->
     <Border Background="{DynamicResource Sidebar}" BorderBrush="{DynamicResource Separator}" BorderThickness="0,0,1,0">
+      <Grid>
+      <Canvas x:Name="SnowSide" IsHitTestVisible="False" ClipToBounds="True"/>
       <DockPanel Margin="12,18,12,14">
         <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Margin="8,0,0,20">
           <Image x:Name="AppIcon" Width="30" Height="30"/>
@@ -285,7 +319,11 @@
         <ListBox x:Name="Nav" Background="Transparent" BorderThickness="0" ItemContainerStyle="{StaticResource NavItem}"
                  ScrollViewer.HorizontalScrollBarVisibility="Disabled" KeyboardNavigation.TabNavigation="Once"/>
       </DockPanel>
+      </Grid>
     </Border>
+
+    <!-- New Year theme: snow behind the cards, so it never covers text or takes a click -->
+    <Canvas x:Name="Snow" Grid.Column="1" IsHitTestVisible="False" ClipToBounds="True"/>
 
     <!-- Content -->
     <Grid Grid.Column="1">
@@ -328,13 +366,18 @@
         <Grid MaxWidth="900" HorizontalAlignment="Stretch">
           <StackPanel>
 
+            <!-- a newer BoostDeck, or the result of the last update (filled by Update-UpdateBar) -->
+            <Border x:Name="UpdateBar" Style="{StaticResource CardStyle}" Padding="18,14" Visibility="Collapsed">
+              <StackPanel x:Name="UpdatePanel"/>
+            </Border>
+
             <!-- shared status line -->
             <Border x:Name="StatusBar" Style="{StaticResource CardStyle}" Padding="16,12" Visibility="Collapsed">
               <DockPanel>
                 <TextBlock x:Name="StatusIcon" DockPanel.Dock="Left" FontFamily="{StaticResource Icons}" FontSize="16" Margin="0,1,12,0" Foreground="{DynamicResource Accent}"/>
                 <StackPanel>
                   <TextBlock x:Name="StatusText" TextWrapping="Wrap"/>
-                  <ProgressBar x:Name="StatusProgress" Height="3" Margin="0,10,0,0" IsIndeterminate="True" BorderThickness="0"
+                  <ProgressBar x:Name="StatusProgress" Height="3" Margin="0,10,0,0" Maximum="100" IsIndeterminate="True" BorderThickness="0"
                                Background="{DynamicResource Separator}" Foreground="{DynamicResource Accent}" Visibility="Collapsed"/>
                 </StackPanel>
               </DockPanel>
@@ -342,6 +385,29 @@
 
             <!-- ================= Home ================= -->
             <StackPanel x:Name="Page_home">
+
+              <!-- New Year card, December 20 to January 7 -->
+              <Border x:Name="SeasonCard" Height="128" Margin="0,0,0,16" CornerRadius="14" Visibility="Collapsed">
+                <Grid x:Name="SeasonScene">
+                  <Grid.Background>
+                    <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
+                      <GradientStop Color="#16204F" Offset="0"/>
+                      <GradientStop Color="#43348F" Offset="1"/>
+                    </LinearGradientBrush>
+                  </Grid.Background>
+                  <Path VerticalAlignment="Bottom" Height="46" Stretch="Fill" Fill="#5B6FC4" Data="M0,22 C70,2 130,30 210,16 C290,2 340,24 400,10 L400,46 L0,46 Z"/>
+                  <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,44,14">
+                    <Path Width="30" Height="42" Stretch="Fill" Fill="#0F1840" VerticalAlignment="Bottom" Margin="0,0,6,0" Data="M12,0 L19,12 H15 L22,23 H14 V28 H10 V23 H2 L9,12 H5 Z"/>
+                    <Path Width="44" Height="66" Stretch="Fill" Fill="#0F1840" VerticalAlignment="Bottom" Data="M12,0 L19,12 H15 L22,23 H14 V28 H10 V23 H2 L9,12 H5 Z"/>
+                  </StackPanel>
+                  <Path VerticalAlignment="Bottom" Height="26" Stretch="Fill" Fill="#F4F7FF" Data="M0,16 C80,0 150,18 230,10 C300,3 350,16 400,6 L400,30 L0,30 Z"/>
+                  <Canvas x:Name="SeasonSnow" IsHitTestVisible="False" ClipToBounds="True"/>
+                  <StackPanel Margin="26,18,170,0" VerticalAlignment="Top">
+                    <TextBlock Tag="t:season.title" FontFamily="{StaticResource Display}" FontSize="28" FontWeight="SemiBold" Foreground="#FFFFFF"/>
+                    <TextBlock x:Name="SeasonText" FontSize="14" Foreground="#E3E7FF" Margin="0,2,0,0" TextWrapping="Wrap"/>
+                  </StackPanel>
+                </Grid>
+              </Border>
 
               <!-- Memory: the signature ring -->
               <Border Style="{StaticResource CardStyle}" Padding="26,24">
@@ -354,7 +420,9 @@
                     <Grid Width="176" Height="176" Margin="0,0,30,0" VerticalAlignment="Center">
                       <Ellipse Stroke="{DynamicResource Track}" StrokeThickness="16"/>
                       <Path x:Name="RingArc" Stroke="{DynamicResource Tint_memory}" StrokeThickness="16" StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
-                      <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center">
+                      <!-- while memory is being freed: a memory module full of liquid that drains (New-Tank) -->
+                      <Grid x:Name="BoostScene" Width="116" Height="62" Visibility="Collapsed"/>
+                      <StackPanel x:Name="RingCenter" VerticalAlignment="Center" HorizontalAlignment="Center">
                         <TextBlock x:Name="RingValue" FontFamily="{StaticResource Display}" FontSize="40" FontWeight="SemiBold" HorizontalAlignment="Center"/>
                         <TextBlock Tag="t:home.ramUsed" FontSize="13" Foreground="{DynamicResource Text2}" HorizontalAlignment="Center"/>
                       </StackPanel>
@@ -412,9 +480,12 @@
                     <ColumnDefinition Width="*"/>
                     <ColumnDefinition Width="Auto"/>
                   </Grid.ColumnDefinitions>
-                  <Border Width="34" Height="34" CornerRadius="9" Background="{DynamicResource TB_gpu}" VerticalAlignment="Top">
-                    <TextBlock Style="{StaticResource IconText}" Text="&#xE7F4;" FontSize="17" Foreground="{DynamicResource Tint_gpu}"/>
-                  </Border>
+                  <Grid Width="56" Height="56" VerticalAlignment="Center">
+                    <Border CornerRadius="13" Background="{DynamicResource TB_gpu}">
+                      <TextBlock Style="{StaticResource IconText}" Text="&#xE7F4;" FontSize="26" Foreground="{DynamicResource Tint_gpu}"/>
+                    </Border>
+                    <Grid x:Name="GpuScene" Visibility="Collapsed"/>
+                  </Grid>
                   <StackPanel Grid.Column="1" Margin="14,0,20,0">
                     <TextBlock Tag="t:home.gpu" FontSize="16" FontWeight="SemiBold"/>
                     <TextBlock x:Name="GpuName" Foreground="{DynamicResource Text2}" FontSize="13" Margin="0,2,0,10" TextTrimming="CharacterEllipsis"/>
@@ -454,6 +525,56 @@
                 <StackPanel Orientation="Horizontal"><TextBlock Style="{StaticResource IconText}" Text="&#xE721;" FontSize="15" Margin="0,0,10,0" Foreground="{DynamicResource Tint_clean}"/><TextBlock Tag="t:btn.deep"/></StackPanel>
               </Button>
               <StackPanel x:Name="DeepPanel" Visibility="Collapsed"/>
+            </StackPanel>
+
+            <!-- ================= file search ================= -->
+            <StackPanel x:Name="Page_search" Visibility="Collapsed">
+              <Border Margin="0,0,0,14" CornerRadius="14" BorderThickness="2" Background="{DynamicResource Card}" Padding="18,0">
+                <Border.Style>
+                  <Style TargetType="Border">
+                    <Setter Property="BorderBrush" Value="{DynamicResource CardBorder}"/>
+                    <Style.Triggers><Trigger Property="IsKeyboardFocusWithin" Value="True"><Setter Property="BorderBrush" Value="{DynamicResource Accent}"/></Trigger></Style.Triggers>
+                  </Style>
+                </Border.Style>
+                <DockPanel Height="50">
+                  <TextBlock DockPanel.Dock="Left" Style="{StaticResource IconText}" Text="&#xE721;" FontSize="17" Foreground="{DynamicResource Text2}" Margin="0,0,14,0"/>
+                  <Grid>
+                    <TextBlock x:Name="SearchHint" Tag="t:search.hint" FontSize="17" Foreground="{DynamicResource Text2}" VerticalAlignment="Center" Margin="3,0,0,0" IsHitTestVisible="False" TextTrimming="CharacterEllipsis"/>
+                    <TextBox x:Name="SearchBox" Style="{StaticResource SearchField}" MaxLength="200"/>
+                  </Grid>
+                </DockPanel>
+              </Border>
+              <Border Style="{StaticResource CardStyle}" Margin="0" Padding="0,0,0,8">
+                <StackPanel>
+                  <DockPanel Margin="20,12,12,8" MinHeight="32">
+                    <Button x:Name="BtnIndex" DockPanel.Dock="Right" Style="{StaticResource SmallButton}" VerticalAlignment="Center"><TextBlock Tag="t:search.refresh"/></Button>
+                    <StackPanel VerticalAlignment="Center" Margin="0,0,16,0">
+                      <TextBlock x:Name="SearchInfo" Foreground="{DynamicResource Text2}" FontSize="13" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
+                      <ProgressBar x:Name="SearchProgress" Height="3" Margin="0,8,0,0" Maximum="100" BorderThickness="0" Background="{DynamicResource Separator}" Foreground="{DynamicResource Accent}" Visibility="Collapsed"/>
+                    </StackPanel>
+                  </DockPanel>
+                  <ListBox x:Name="SearchList" Height="300" Background="Transparent" BorderThickness="0" ItemContainerStyle="{StaticResource ResultRow}"
+                           ScrollViewer.HorizontalScrollBarVisibility="Disabled" VirtualizingPanel.IsVirtualizing="True" VirtualizingPanel.VirtualizationMode="Recycling"
+                           VirtualizingPanel.ScrollUnit="Pixel" KeyboardNavigation.TabNavigation="Once">
+                    <ListBox.ItemTemplate>
+                      <DataTemplate>
+                        <DockPanel>
+                          <TextBlock DockPanel.Dock="Left" Style="{StaticResource IconText}" Text="{Binding Glyph, Mode=OneWay}" FontSize="17" Foreground="{DynamicResource Tint_search}" Margin="0,0,14,0"/>
+                          <Button DockPanel.Dock="Right" Style="{StaticResource SmallButton}" Margin="12,0,0,0" VerticalAlignment="Center" Tag="show"
+                                  ToolTip="{DynamicResource SearchShowText}" AutomationProperties.Name="{DynamicResource SearchShowText}">
+                            <TextBlock Style="{StaticResource IconText}" Text="&#xE838;" FontSize="14"/>
+                          </Button>
+                          <TextBlock DockPanel.Dock="Right" Text="{Binding Info, Mode=OneWay, IsAsync=True}" Foreground="{DynamicResource Text2}" FontSize="12.5" VerticalAlignment="Center" Margin="12,0,0,0"/>
+                          <StackPanel>
+                            <TextBlock Text="{Binding Name, Mode=OneWay}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
+                            <TextBlock Text="{Binding Folder, Mode=OneWay}" ToolTip="{Binding Path, Mode=OneWay}" Foreground="{DynamicResource Text2}" FontSize="12.5" TextTrimming="CharacterEllipsis"/>
+                          </StackPanel>
+                        </DockPanel>
+                      </DataTemplate>
+                    </ListBox.ItemTemplate>
+                  </ListBox>
+                </StackPanel>
+              </Border>
             </StackPanel>
 
             <!-- ================= task pages ================= -->
@@ -500,6 +621,10 @@
                          ScrollViewer.HorizontalScrollBarVisibility="Disabled">
                   <ListBox.ItemsPanel><ItemsPanelTemplate><WrapPanel/></ItemsPanelTemplate></ListBox.ItemsPanel>
                 </ListBox>
+              </Border>
+
+              <Border x:Name="SeasonSetting" Style="{StaticResource CardStyle}" Visibility="Collapsed">
+                <StackPanel x:Name="List_season"/>
               </Border>
 
               <TextBlock Style="{StaticResource SectionLabel}" Tag="t:settings.language"/>

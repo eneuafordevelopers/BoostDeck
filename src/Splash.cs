@@ -1,9 +1,10 @@
 // BoostDeck - loading window. BoostDeck.exe shows it at once, while PowerShell and the app start
 // (a few seconds on a cold start); BoostDeck.ps1 closes it when the main window has been drawn:
 //   [BoostDeck.Splash]::Close()
-// It is drawn as an outline of the main window (same size, place, colours, sidebar and logo), with a moving
-// bar where the app later shows its scan progress, so the real window replaces it without a jump. No text.
-// The bar does not move when Windows' animation effects are off. It closes itself after 90 seconds in any case.
+// It is drawn as an outline of the main window (same size, place, colours, sidebar and logo), with a bar that fills
+// where the app later shows its scan progress, so the real window replaces it without a jump. No text.
+// The bar follows the steps the app has really finished: [BoostDeck.Splash]::Progress(0.6). Between two steps it glides
+// (with Windows' animation effects off it jumps). It closes itself after 90 seconds in any case.
 using System;
 using System.Collections.Generic;
 using System.Drawing;
@@ -21,6 +22,9 @@ namespace BoostDeck
     {
         static SplashForm form;
         static volatile bool closed;
+        static volatile float progress = 0.04f;
+        public static void Progress(double done) { progress = (float)Math.Max(progress, Math.Min(1.0, done)); }
+        internal static float Done { get { return progress; } }
 
         public static void Show(string root)
         {
@@ -57,6 +61,7 @@ namespace BoostDeck
         readonly float k;           // DIP -> pixels (screen DPI x Windows text size)
         readonly bool animate;
         Rectangle bar;
+        float shown;                // how full the bar is drawn, 0 - 1
 
         [DllImport("dwmapi.dll")] static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int value, int size);
         [DllImport("user32.dll")] static extern bool SystemParametersInfo(int action, int param, ref bool value, int ini);
@@ -97,7 +102,14 @@ namespace BoostDeck
             ClientSize = new Size(w, h);
 
             timer = new System.Windows.Forms.Timer { Interval = 16 };
-            timer.Tick += (s, e) => { if ((DateTime.Now - start).TotalSeconds > 90) Close(); else Invalidate(Rectangle.Inflate(bar, 2, 2)); };
+            timer.Tick += (s, e) => { if ((DateTime.Now - start).TotalSeconds > 90) Close(); else { Advance(); Invalidate(Rectangle.Inflate(bar, 2, 2)); } };
+        }
+
+        void Advance()
+        {
+            float to = Splash.Done;
+            if (!animate) { shown = to; return; }
+            shown = shown < to ? shown + Math.Max(0.002f, (to - shown) * 0.14f) : Math.Min(Math.Min(0.98f, to + 0.08f), shown + 0.0006f);
         }
 
         int S(float v) { return (int)Math.Round(v * k); }
@@ -113,7 +125,7 @@ namespace BoostDeck
         {
             base.OnShown(e);
             if (Splash.IsClosed) { Close(); return; }
-            if (animate) timer.Start();
+            timer.Start();
         }
 
         protected override void OnFormClosed(FormClosedEventArgs e) { timer.Stop(); base.OnFormClosed(e); }
@@ -137,14 +149,14 @@ namespace BoostDeck
             using (var f = new Font("Segoe UI Semibold", 12.5f * k / Dpi(g)))
                 TextRenderer.DrawText(g, "BoostDeck", f, new Point(S(60), top + S(22)), fg);
             using (var b = new SolidBrush(shape))
-                for (int i = 0; i < 7; i++)
+                for (int i = 0; i < 8; i++)
                 {
                     int y = top + S(74 + 48 * i);
                     Round(g, b, new Rectangle(S(22), y, S(28), S(28)), S(8));
                     Round(g, b, new Rectangle(S(62), y + S(9), S(70 + (i * 37) % 50), S(10)), S(5));
                 }
 
-            // content: page title outline, the status card with the moving bar, then card outlines
+            // content: page title outline, the status card with the bar, then card outlines
             using (var b = new SolidBrush(shape))
             {
                 Round(g, b, new Rectangle(S(ContentX), top + S(30), S(170), S(26)), S(8));
@@ -155,10 +167,7 @@ namespace BoostDeck
             Card(g, status);
             bar = new Rectangle(status.X + S(16), status.Y + S(18), status.Width - S(32), Math.Max(2, S(3)));
             using (var b = new SolidBrush(track)) Round(g, b, bar, bar.Height);
-            double t = animate ? ((DateTime.Now - start).TotalMilliseconds % 1600) / 1600.0 : 0.6;
-            t = t < 0.5 ? 2 * t * t : 1 - Math.Pow(-2 * t + 2, 2) / 2;   // ease in-out
-            int seg = bar.Width / 4;
-            var r = Rectangle.Intersect(new Rectangle(bar.X - seg + (int)((bar.Width + seg) * t), bar.Y, seg, bar.Height), bar);
+            var r = new Rectangle(bar.X, bar.Y, (int)(bar.Width * Math.Min(1f, shown)), bar.Height);
             if (r.Width > 0) using (var b = new SolidBrush(accent)) Round(g, b, r, bar.Height);
             Card(g, new Rectangle(S(ContentX), top + S(156), cw, S(318)));
             Card(g, new Rectangle(S(ContentX), top + S(490), cw, Math.Max(S(40), H - top - S(490) - S(24))));

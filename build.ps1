@@ -80,8 +80,9 @@ if (-not (Test-Path $csc)) { $csc = Join-Path $env:WINDIR 'Microsoft.NET\Framewo
 $sma = [PSObject].Assembly.Location
 $out = Join-Path $root 'BoostDeck.exe'
 
-# the version number lives in one place: src\app.json
-$ver = (Get-Content (Join-Path $src 'app.json') -Raw | ConvertFrom-Json).version + '.0'
+# the version number lives in one place: src\app.json (two parts, 1.1; Windows' file version always has four: 1.1.0.0)
+$ver = (Get-Content (Join-Path $src 'app.json') -Raw | ConvertFrom-Json).version
+while (($ver -split '\.').Count -lt 4) { $ver += '.0' }
 $verFile = Join-Path $env:TEMP 'BoostDeck.Version.cs'
 'using System.Reflection;', "[assembly: AssemblyVersion(`"$ver`")]", "[assembly: AssemblyFileVersion(`"$ver`")]" |
     Set-Content $verFile -Encoding ASCII
@@ -95,7 +96,7 @@ if (Test-Path $out) {
 
 & $csc /nologo /target:winexe /platform:anycpu /optimize+ "/out:$out" "/win32icon:$src\app.ico" "/win32manifest:$src\app.manifest" `
     "/reference:$sma" /reference:System.Windows.Forms.dll /reference:System.Core.dll /reference:System.Drawing.dll /reference:System.Web.Extensions.dll `
-    "$src\Launcher.cs" "$src\Native.cs" "$src\Splash.cs" "$src\OsCheck.cs" $verFile
+    "$src\Launcher.cs" "$src\Native.cs" "$src\Search.cs" "$src\Splash.cs" "$src\OsCheck.cs" $verFile
 if ($LASTEXITCODE -ne 0) { throw "csc failed ($LASTEXITCODE)" }
 Write-Host "Built: $out"
 

@@ -8,6 +8,11 @@
 //   and the app is listed in Settings > Apps. Running the file again updates BoostDeck.
 //   --quiet [--lang <code>] [--no-start]: install without the window (scripts, tests).
 //
+// Over an older version the window only offers to update it, where it already is.
+//
+// Update (BoostDeck runs the downloaded file itself): --update machine|user [--no-start | --tray]
+//   unpacks next to the installed copy first, closes BoostDeck, swaps the files (all of them or none) and starts it again.
+//
 // Uninstall (Settings > Apps, or uninstall.exe --uninstall):
 //   asks whether to undo BoostDeck's changes to Windows first, closes BoostDeck, removes its scheduled
 //   tasks, Start menu entry and Settings > Apps entry, then deletes the folder.
@@ -47,7 +52,7 @@ namespace BoostDeck
 
         internal static string MachineDir { get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "BoostDeck"); } }
         internal static string UserDir { get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "BoostDeck", "app"); } }
-        internal static string Version { get { var v = Assembly.GetExecutingAssembly().GetName().Version; return v.Major + "." + v.Minor + "." + v.Build; } }
+        internal static string Version { get { var v = Assembly.GetExecutingAssembly().GetName().Version; return v.Major + "." + v.Minor + (v.Build > 0 ? "." + v.Build : ""); } }
         static string SettingsFile { get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "BoostDeck", "settings.json"); } }
 
         [STAThread]
@@ -61,6 +66,7 @@ namespace BoostDeck
             {
                 if (args.Length == 2 && flags[0] == "--extract") { Extract(Path.GetFullPath(args[1]), null); return 0; }
                 if (flags.Contains("--uninstall")) return Uninstall(args, flags);
+                if (Arg(args, "--update") != null) return Update(Arg(args, "--update") == "machine", !flags.Contains("--no-start"), flags.Contains("--tray"));
                 return Install(args, flags);
             }
             catch (Exception ex)
@@ -88,15 +94,23 @@ namespace BoostDeck
 
             bool admin = IsAdmin();
             bool noElevate = flags.Contains("--no-elevate");
-            if (!admin && !noElevate)
+            // a copy installed for this user only is updated where it is, not installed a second time in Program Files
+            System.Version machineOld = InstalledVersion(MachineDir);
+            bool perUser = !noElevate && machineOld == null && InstalledVersion(UserDir) != null;
+            if (!admin && !noElevate && !perUser)
             {
                 try
                 {
                     Process.Start(new ProcessStartInfo(Application.ExecutablePath, Join(args)) { UseShellExecute = true, Verb = "runas" });
                     return 0;
                 }
-                catch (System.ComponentModel.Win32Exception) { /* UAC cancelled: install for this user, preview mode */ }
+                catch (System.ComponentModel.Win32Exception)
+                {
+                    if (machineOld != null) return 1;   // UAC cancelled on an update: no second copy next to the installed one
+                    /* UAC cancelled: install for this user, preview mode */
+                }
             }
+            if (perUser) admin = false;
 
             var texts = Texts.FromPayload();
             string lang = Arg(args, "--lang");
@@ -111,7 +125,9 @@ namespace BoostDeck
                 return 0;
             }
 
-            var wizard = new SetupWindow(texts, lang, dir, admin);
+            System.Version installed = InstalledVersion(dir);
+            if (installed != null && installed >= Numbers(Version)) installed = null;     // same or newer: a plain (re)install
+            var wizard = new SetupWindow(texts, lang, dir, admin, installed);
             Application.Run(wizard);
             return wizard.Installed ? 0 : 1;
         }
@@ -126,10 +142,26 @@ namespace BoostDeck
             AddStartMenuEntry(dir);
         }
 
-        internal static void StartApp(string dir, bool admin)
+        // the version of the copy in this folder, or null when there is none
+        internal static System.Version InstalledVersion(string dir)
+        {
+            string exe = Path.Combine(dir, "BoostDeck.exe");
+            if (!File.Exists(exe)) return null;
+            try { return Numbers(FileVersionInfo.GetVersionInfo(exe).FileVersion); }
+            catch { return null; }
+        }
+
+        // "1.1" and "1.0.0.0" -> major.minor.build, so both forms compare
+        static System.Version Numbers(string text)
+        {
+            var v = System.Version.Parse(text);
+            return new System.Version(v.Major, v.Minor, Math.Max(0, v.Build));
+        }
+
+        internal static void StartApp(string dir, bool admin, bool tray = false)
         {
             // started from an elevated setup, the app is elevated too (no second prompt); a per-user install stays in preview mode
-            Process.Start(new ProcessStartInfo(Path.Combine(dir, "BoostDeck.exe"), admin ? "" : "--no-elevate") { UseShellExecute = false, WorkingDirectory = dir });
+            Process.Start(new ProcessStartInfo(Path.Combine(dir, "BoostDeck.exe"), (admin ? "" : "--no-elevate") + (tray ? " --tray" : "")) { UseShellExecute = false, WorkingDirectory = dir });
         }
 
         // writes every bundled file; files the user added (own game profiles) are left alone
@@ -149,6 +181,83 @@ namespace BoostDeck
                     if (progress != null) progress(i + 1, files.Count);
                 }
             }
+        }
+
+        // ---------------------------------------------------------------- update
+
+        // Exit codes: 0 updated, 1 failed (the old version is kept), 4 not installed there, 5 unsupported Windows, 6 no administrator rights
+        static int Update(bool machine, bool start, bool tray)
+        {
+            if (OsCheck.Problem() != null) return 5;
+            string dir = machine ? MachineDir : UserDir;
+            if (!File.Exists(Path.Combine(dir, "BoostDeck.exe"))) return 4;
+            if (machine && !IsAdmin()) return 6;
+
+            string work = Path.Combine(dir, "update"), fresh = Path.Combine(work, "new"), old = Path.Combine(work, "old");
+            bool closed = false;
+            try
+            {
+                foreach (string d in new[] { fresh, old }) if (Directory.Exists(d)) Directory.Delete(d, true);
+                Extract(fresh, null);                       // everything slow happens while the app is still open
+                File.Copy(Application.ExecutablePath, Path.Combine(fresh, "uninstall.exe"), true);
+                closed = true;
+                if (!CloseRunning(Norm(dir))) throw new IOException("BoostDeck could not be closed.");
+                Swap(fresh, dir, old);
+                try { Register(machine, dir); } catch (Exception ex) { Log("UPDATE Settings > Apps entry: " + ex.Message); }
+                Log("UPDATE installed " + Version + " in " + dir);
+            }
+            catch (Exception ex)
+            {
+                Log("UPDATE to " + Version + " failed, the old version was kept: " + ex.Message);
+                if (closed && start) StartApp(dir, machine, tray);
+                return 1;
+            }
+            if (start) StartApp(dir, machine, tray);
+            return 0;
+        }
+
+        // Moves every file of "from" over the same file in "to"; the replaced ones go to "old". If one of them cannot be
+        // replaced, everything moved so far is put back, so a half-updated BoostDeck never stays behind.
+        internal static void Swap(string from, string to, string old)
+        {
+            var done = new List<KeyValuePair<string, string>>();        // target -> the replaced file (null: there was none)
+            try
+            {
+                foreach (string f in Directory.GetFiles(from, "*", SearchOption.AllDirectories))
+                {
+                    string rel = f.Substring(from.TrimEnd('\\').Length + 1);
+                    string target = Path.Combine(to, rel), kept = null;
+                    Directory.CreateDirectory(Path.GetDirectoryName(target));
+                    if (File.Exists(target))
+                    {
+                        kept = Path.Combine(old, rel);
+                        Directory.CreateDirectory(Path.GetDirectoryName(kept));
+                        File.Move(target, kept);
+                    }
+                    done.Add(new KeyValuePair<string, string>(target, kept));
+                    File.Move(f, target);
+                }
+            }
+            catch
+            {
+                for (int i = done.Count - 1; i >= 0; i--)
+                {
+                    if (File.Exists(done[i].Key)) File.Delete(done[i].Key);
+                    if (done[i].Value != null) File.Move(done[i].Value, done[i].Key);
+                }
+                throw;
+            }
+        }
+
+        static void Log(string text)
+        {
+            try
+            {
+                string dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "BoostDeck");
+                Directory.CreateDirectory(dir);
+                File.AppendAllText(Path.Combine(dir, "log.txt"), DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss") + "  " + text + Environment.NewLine);
+            }
+            catch { }
         }
 
         // the entry in Settings > Apps (HKLM for a machine install, HKCU for a per-user one)
@@ -432,6 +541,7 @@ namespace BoostDeck
         readonly Texts texts;
         readonly string dir;
         readonly bool admin;
+        readonly System.Version installed;   // the older version being updated, else null
         bool busy;
 
         readonly Color bg, card, fg, fg2, accent, accentFill, line;
@@ -446,9 +556,9 @@ namespace BoostDeck
         [DllImport("dwmapi.dll")] static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int value, int size);
         readonly bool dark;
 
-        public SetupWindow(Texts texts, string lang, string dir, bool admin)
+        public SetupWindow(Texts texts, string lang, string dir, bool admin, System.Version installed)
         {
-            this.texts = texts; this.dir = dir; this.admin = admin;
+            this.texts = texts; this.dir = dir; this.admin = admin; this.installed = installed;
             texts.Use(lang);
             dark = IsDark();
             bg = dark ? Hex(0x141518) : Hex(0xF3F4F6);
@@ -548,6 +658,17 @@ namespace BoostDeck
             doneText.Text = texts.Get("setup.doneSub") + (admin ? "" : "\n\n" + texts.Get("setup.userOnly"));
             startNow.Text = texts.Get("setup.launch");
             btnFinish.Text = texts.Get("setup.finish");
+            if (installed != null)
+            {
+                // an update asks nothing: the language and the folder stay as they are
+                title.Text = texts.Get("setup.updateTitle");
+                intro.Text = string.Format(texts.Get("setup.updateIntro"), installed.Major + "." + installed.Minor + (installed.Build > 0 ? "." + installed.Build : ""));
+                btnInstall.Text = texts.Get("setup.update");
+                workTitle.Text = texts.Get("setup.updating");
+                doneTitle.Text = texts.Get("setup.updated");
+                doneText.Text = texts.Get("setup.updatedSub");
+                langLabel.Visible = langChips.Visible = location.Visible = false;
+            }
             foreach (Button chip in langChips.Controls)
             {
                 bool on = (string)chip.Tag == texts.Current;
